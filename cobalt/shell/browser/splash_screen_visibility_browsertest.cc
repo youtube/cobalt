@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
@@ -27,13 +29,20 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/aura/client/focus_client.h"
 #include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
+#include "ui/events/event.h"
+#include "ui/events/event_sink.h"
+#include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "url/gurl.h"
 
 namespace content {
@@ -56,8 +65,17 @@ std::unique_ptr<net::test_server::HttpResponse> HandleStartupVisibilityRequest(
 <script>
   window.__initialVisibility = document.visibilityState;
   window.__visibilityChanges = [];
+  window.__receivedKeys = [];
   document.addEventListener('visibilitychange', () => {
     window.__visibilityChanges.push(document.visibilityState);
+  });
+  document.addEventListener('keydown', (event) => {
+    window.__receivedKeys.push(event.key);
+    if (window.__resolveNextKey) {
+      const resolve = window.__resolveNextKey;
+      window.__resolveNextKey = null;
+      resolve(event.key);
+    }
   });
 </script>
 </head>
@@ -109,6 +127,50 @@ class WebContentsDestroyedWaiter : public WebContentsObserver {
   base::RunLoop run_loop_;
 };
 
+// Blocks on a RunLoop on the UI thread until the observed WebContents reaches
+// |target_visibility|.
+class WebContentsVisibilityWaiter : public WebContentsObserver {
+ public:
+  WebContentsVisibilityWaiter(WebContents* web_contents,
+                              Visibility target_visibility)
+      : WebContentsObserver(web_contents),
+        target_visibility_(target_visibility) {}
+
+  void Wait() {
+    if (!web_contents() ||
+        web_contents()->GetVisibility() == target_visibility_) {
+      return;
+    }
+    run_loop_.Run();
+  }
+
+  void OnVisibilityChanged(Visibility visibility) override {
+    if (visibility == target_visibility_) {
+      run_loop_.Quit();
+    }
+  }
+
+ private:
+  Visibility target_visibility_;
+  base::RunLoop run_loop_;
+};
+
+void DispatchNativeKeyPress(aura::Window* host_window,
+                            ui::KeyboardCode key_code,
+                            ui::DomCode dom_code) {
+  ASSERT_NE(host_window, nullptr);
+  ASSERT_NE(host_window->GetHost(), nullptr);
+  ui::EventSink* sink = host_window->GetHost()->GetEventSink();
+  ASSERT_NE(sink, nullptr);
+
+  ui::KeyEvent key_down(ui::EventType::kKeyPressed, key_code, dom_code,
+                        ui::EF_NONE);
+  EXPECT_FALSE(sink->OnEventFromSource(&key_down).dispatcher_destroyed);
+  ui::KeyEvent key_up(ui::EventType::kKeyReleased, key_code, dom_code,
+                      ui::EF_NONE);
+  EXPECT_FALSE(sink->OnEventFromSource(&key_up).dispatcher_destroyed);
+}
+
 // Returns true if |splash_window| is stacked above |main_window| inside
 // |host_window|'s Aura child hierarchy (accounting for NativeViewHostAura's
 // intermediate clipping windows).
@@ -137,17 +199,38 @@ bool IsStackedAboveInHost(aura::Window* host_window,
          splash_it > main_it;
 }
 
-// Base browsertest fixture configuring the image splash screen timeout and an
-// embedded test server page that records bootstrap visibility state.
+// Base browsertest fixture configuring the splash screen timeout and an
+// embedded test server page that records bootstrap visibility state and key
+// events.
 class SplashScreenVisibilityBrowserTestBase : public ContentBrowserTest {
  public:
-  explicit SplashScreenVisibilityBrowserTestBase(const char* splash_timeout) {
-    scoped_feature_list_.InitWithFeaturesAndParameters(
-        {{cobalt::features::kSplashScreenConfig,
-          {{cobalt::features::kSplashScreenTimeoutParam.name,
-            splash_timeout}}}},
-        {cobalt::features::kDisableSplashScreen,
-         cobalt::features::kForceVideoSplashScreen});
+  explicit SplashScreenVisibilityBrowserTestBase(
+      const char* splash_timeout,
+      bool enable_video_splash = false) {
+    std::vector<base::test::FeatureRefAndParams> enabled_features = {
+        {cobalt::features::kSplashScreenConfig,
+         {{cobalt::features::kSplashScreenTimeoutParam.name, splash_timeout}}}};
+    std::vector<base::test::FeatureRef> disabled_features = {
+        cobalt::features::kDisableSplashScreen};
+    if (enable_video_splash) {
+      enabled_features.push_back(
+          {cobalt::features::kForceVideoSplashScreen, {}});
+      enabled_features.push_back(
+          {cobalt::features::kHideMainPageDuringVideoSplashScreen, {}});
+    } else {
+      disabled_features.push_back(cobalt::features::kForceVideoSplashScreen);
+    }
+    scoped_feature_list_.InitWithFeaturesAndParameters(enabled_features,
+                                                       disabled_features);
+  }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    ContentBrowserTest::SetUpInProcessBrowserTestFixture();
+    // BrowserTestBase unconditionally disables Aura occlusion backgrounding;
+    // remove the switch here so Visibility::OCCLUDED -> PageVisibilityState::
+    // kHidden is actually exercised if ScopedExclude regresses.
+    base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+        switches::kDisableBackgroundingOccludedWindowsForTesting);
   }
 
   void SetUpOnMainThread() override {
@@ -177,6 +260,27 @@ class SplashScreenVisibilityLongTimeoutBrowserTest
  public:
   SplashScreenVisibilityLongTimeoutBrowserTest()
       : SplashScreenVisibilityBrowserTestBase("30s") {}
+};
+
+// Fixture enabling video splash + HideMainPageDuringVideoSplashScreen with a
+// long timeout so conceal and reveal run while the main page is hidden waiting
+// for the splash timer.
+class SplashScreenVisibilityVideoConcealRevealBrowserTest
+    : public SplashScreenVisibilityBrowserTestBase {
+ public:
+  SplashScreenVisibilityVideoConcealRevealBrowserTest()
+      : SplashScreenVisibilityBrowserTestBase("30s",
+                                              /*enable_video_splash=*/true) {}
+
+  void SetUpOnMainThread() override {
+    Shell::SetCanSplashScreenPlayVideoForTesting(true);
+    SplashScreenVisibilityBrowserTestBase::SetUpOnMainThread();
+  }
+
+  void TearDownOnMainThread() override {
+    Shell::SetCanSplashScreenPlayVideoForTesting(std::nullopt);
+    SplashScreenVisibilityBrowserTestBase::TearDownOnMainThread();
+  }
 };
 
 // User journey: A user launches Cobalt in the foreground with the native splash
@@ -273,6 +377,142 @@ IN_PROC_BROWSER_TEST_F(SplashScreenVisibilityLongTimeoutBrowserTest,
       shell()->splash_screen_web_contents()->GetNativeView();
   ASSERT_NE(splash_window, nullptr);
   EXPECT_TRUE(IsStackedAboveInHost(host_window, splash_window, main_window));
+  EXPECT_EQ(main_window->GetOcclusionState(),
+            aura::Window::OcclusionState::VISIBLE);
+  EXPECT_EQ(shell()->web_contents()->GetVisibility(), Visibility::VISIBLE);
+}
+
+// User journey: A user presses keys while the splash screen overlays the main
+// page during startup, and then presses keys after the splash screen dismisses.
+// Native Aura keyboard focus must stay on the splash view (even if the main
+// page calls window.focus()) so key events never reach the main page until
+// dismissal, after which focus moves to the main page and key events arrive.
+IN_PROC_BROWSER_TEST_F(SplashScreenVisibilityLongTimeoutBrowserTest,
+                       KeyEventsStayOnSplashUntilDismissal) {
+  ASSERT_NE(shell(), nullptr);
+  ASSERT_NE(shell()->web_contents(), nullptr);
+  ASSERT_NE(shell()->splash_screen_web_contents(), nullptr);
+
+  WebContentsDestroyedWaiter splash_destroyed_waiter(
+      shell()->splash_screen_web_contents());
+
+  const GURL page_url = embedded_test_server()->GetURL(kStartupVisibilityPath);
+  shell()->LoadURL(page_url);
+  ASSERT_TRUE(WaitForLoadStop(shell()->web_contents()));
+  ASSERT_TRUE(WaitForLoadStop(shell()->splash_screen_web_contents()));
+  ASSERT_NE(shell()->splash_screen_web_contents(), nullptr);
+
+  aura::Window* host_window = Shell::GetPlatform()->GetNativeWindow(shell());
+  aura::Window* main_window = shell()->web_contents()->GetNativeView();
+  aura::Window* splash_window =
+      shell()->splash_screen_web_contents()->GetNativeView();
+  ASSERT_NE(host_window, nullptr);
+  ASSERT_NE(main_window, nullptr);
+  ASSERT_NE(splash_window, nullptr);
+
+  aura::client::FocusClient* focus_client =
+      aura::client::GetFocusClient(host_window);
+  ASSERT_NE(focus_client, nullptr);
+
+  // Native Aura focus must be on the splash window, not the main window.
+  aura::Window* focused_during_splash = focus_client->GetFocusedWindow();
+  ASSERT_NE(focused_during_splash, nullptr);
+  EXPECT_TRUE(splash_window->Contains(focused_during_splash));
+  EXPECT_FALSE(main_window->Contains(focused_during_splash));
+
+  // Main-page window.focus() must not steal focus away from the splash overlay.
+  ASSERT_TRUE(ExecJs(shell()->web_contents(), "window.focus();"));
+  EXPECT_TRUE(splash_window->Contains(focus_client->GetFocusedWindow()));
+
+  // Native Aura key events while the splash is up must land on the splash
+  // screen and never reach the main page.
+  ASSERT_TRUE(ExecJs(shell()->splash_screen_web_contents(), R"(
+      window.__splashKeyPromise = new Promise((resolve) => {
+        document.addEventListener('keydown', (event) => resolve(event.key),
+                                  {once: true});
+      });
+      true;
+  )"));
+  DispatchNativeKeyPress(host_window, ui::VKEY_A, ui::DomCode::US_A);
+  EXPECT_EQ("a", EvalJs(shell()->splash_screen_web_contents(),
+                        "window.__splashKeyPromise"));
+  EXPECT_EQ(0, EvalJs(shell()->web_contents(), "window.__receivedKeys.length"));
+
+  // Dismiss the splash screen via its normal close path and wait for teardown.
+  ASSERT_TRUE(ExecJs(shell()->splash_screen_web_contents(), "window.close();"));
+  splash_destroyed_waiter.Wait();
+  ASSERT_EQ(shell()->splash_screen_web_contents(), nullptr);
+
+  // Native Aura focus must now be on the main window and deliver key events.
+  aura::Window* focused_after_dismiss = focus_client->GetFocusedWindow();
+  ASSERT_NE(focused_after_dismiss, nullptr);
+  EXPECT_TRUE(main_window->Contains(focused_after_dismiss));
+
+  ASSERT_TRUE(ExecJs(shell()->web_contents(), R"(
+      window.__nextKeyPromise = new Promise((resolve) => {
+        window.__resolveNextKey = resolve;
+      });
+      true;
+  )"));
+  DispatchNativeKeyPress(host_window, ui::VKEY_A, ui::DomCode::US_A);
+  EXPECT_EQ("a", EvalJs(shell()->web_contents(), "window.__nextKeyPromise"));
+}
+
+// User journey: A user launches Cobalt with video splash and
+// HideMainPageDuringVideoSplashScreen enabled, the main page finishes loading
+// and is hidden while waiting for the splash timer, and the OS conceals and
+// reveals the window before the timer expires. Re-showing the widget on reveal
+// must keep the main page HIDDEN until the splash screen dismisses, avoiding
+// video decoder contention, and then restore the main page to VISIBLE on
+// dismissal.
+IN_PROC_BROWSER_TEST_F(SplashScreenVisibilityVideoConcealRevealBrowserTest,
+                       ConcealAndRevealWhileMainHiddenForVideoSplash) {
+  ASSERT_NE(shell(), nullptr);
+  ASSERT_NE(shell()->web_contents(), nullptr);
+  ASSERT_NE(shell()->splash_screen_web_contents(), nullptr);
+
+  WebContentsVisibilityWaiter hidden_waiter(shell()->web_contents(),
+                                            Visibility::HIDDEN);
+  WebContentsDestroyedWaiter splash_destroyed_waiter(
+      shell()->splash_screen_web_contents());
+
+  const GURL page_url = embedded_test_server()->GetURL(kStartupVisibilityPath);
+  shell()->LoadURL(page_url);
+  ASSERT_TRUE(WaitForLoadStop(shell()->web_contents()));
+  ASSERT_TRUE(WaitForLoadStop(shell()->splash_screen_web_contents()));
+
+  // Wait for ScheduleSwitchToMainWebContents() to hide the main page while the
+  // 30s video splash timer is running.
+  hidden_waiter.Wait();
+  ASSERT_NE(shell()->splash_screen_web_contents(), nullptr);
+  ASSERT_TRUE(shell()->is_hiding_main_page_for_splash());
+  ASSERT_EQ(shell()->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  aura::Window* host_window = Shell::GetPlatform()->GetNativeWindow(shell());
+  aura::Window* main_window = shell()->web_contents()->GetNativeView();
+  ASSERT_NE(host_window, nullptr);
+  ASSERT_NE(main_window, nullptr);
+
+  // Simulate conceal followed by reveal while still waiting for the video
+  // splash timer (SetContentsOnReveal -> LoadSplashScreenContents +
+  // MapWindowShell -> Show).
+  host_window->Hide();
+  EXPECT_EQ(shell()->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  Shell::GetPlatform()->LoadSplashScreenContents(shell());
+  host_window->Show();
+
+  // Showing the widget must not unhide the main page before splash dismissal.
+  EXPECT_EQ(main_window->GetOcclusionState(),
+            aura::Window::OcclusionState::HIDDEN);
+  EXPECT_EQ(shell()->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  // Dismissing the splash screen restores the main WebView and marks it
+  // visible again.
+  ASSERT_TRUE(ExecJs(shell()->splash_screen_web_contents(), "window.close();"));
+  splash_destroyed_waiter.Wait();
+  ASSERT_EQ(shell()->splash_screen_web_contents(), nullptr);
+  EXPECT_FALSE(shell()->is_hiding_main_page_for_splash());
   EXPECT_EQ(main_window->GetOcclusionState(),
             aura::Window::OcclusionState::VISIBLE);
   EXPECT_EQ(shell()->web_contents()->GetVisibility(), Visibility::VISIBLE);

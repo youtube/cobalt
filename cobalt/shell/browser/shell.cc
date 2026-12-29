@@ -1379,8 +1379,14 @@ void Shell::RendererUnresponsive(
 }
 
 void Shell::ActivateContents(WebContents* contents) {
+  if (splash_screen_web_contents_ && contents == web_contents_.get()) {
+    // Keep focus on the splash screen while it overlays the main page.
+    return;
+  }
   if (!g_platform->IsWaitingForRevealAck()) {
-    contents->GetPrimaryMainFrame()->GetRenderWidgetHost()->Focus();
+    if (auto* rwh = contents->GetPrimaryMainFrame()->GetRenderWidgetHost()) {
+      rwh->Focus();
+    }
   }
 }
 
@@ -1625,6 +1631,7 @@ void Shell::ScheduleSwitchToMainWebContents() {
         HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
       // Hide the main WebContents only while waiting for the remaining video
       // splash duration so immediate switches avoid a 0ms hidden/visible cycle.
+      is_hiding_main_page_for_splash_ = true;
       web_contents_->WasHidden();
     }
     // If the minimum duration has already elapsed, the switch only waited for
@@ -1656,13 +1663,15 @@ void Shell::SwitchToMainWebContents(
   if (!has_switched_to_main_frame_) {
     VLOG(1) << "NativeSplash: Switching to main frame WebContents.";
     has_switched_to_main_frame_ = true;
+    is_hiding_main_page_for_splash_ = false;
     if (splash_screen_metrics_) {
       splash_screen_metrics_->OnSwitchedToMain(trigger);
     }
     if (web_contents_) {
       CHECK(GetPlatform());
       GetPlatform()->UpdateContents(this);
-      if (GetPlatform()->IsVisible()) {
+      if (GetPlatform()->IsVisible() &&
+          !GetPlatform()->IsWaitingForConcealAck()) {
         web_contents_->WasShown();
         if (!GetPlatform()->IsWaitingForRevealAck() &&
             web_contents()->GetRenderWidgetHostView()) {

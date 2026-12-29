@@ -107,6 +107,15 @@ class MockShellPlatformDelegate : public ShellPlatformDelegate {
   }
 
   void SetIsVisible(bool is_visible) { is_visible_ = is_visible; }
+
+  void SetWaitingForConcealAckForTesting(WebContents* web_contents,
+                                         bool waiting) {
+    if (waiting) {
+      pending_conceal_web_contents_.insert(web_contents);
+    } else {
+      pending_conceal_web_contents_.erase(web_contents);
+    }
+  }
 };
 
 class TestBrowserAccessibilityState : public BrowserAccessibilityStateImpl {

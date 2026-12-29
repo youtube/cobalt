@@ -133,13 +133,19 @@ class ShellView : public views::BoxLayoutView {
     return web_view_ && web_view_->web_contents() == web_contents;
   }
 
-  void FocusMainWebContents() {
-    if (web_view_) {
-      FocusWebContents(web_view_->web_contents());
+  void ShowMainWebContents() {
+    if (web_view_ && !web_view_->GetVisible()) {
+      web_view_->SetVisible(true);
+      GetWidget()->LayoutRootViewIfNecessary();
     }
   }
 
+  void FocusMainWebContents() { FocusWebView(web_view_); }
+
+  void FocusSplashWebContents() { FocusWebView(splash_web_view_); }
+
   void SetWebContents(WebContents* web_contents, const gfx::Size& size) {
+    DCHECK(!splash_web_view_);
     // If there was a previous WebView in this Shell it should be removed and
     // deleted.
     if (web_view_) {
@@ -165,7 +171,8 @@ class ShellView : public views::BoxLayoutView {
   }
 
   void ShowSplashWebContents(WebContents* splash_contents,
-                             const gfx::Size& size) {
+                             const gfx::Size& size,
+                             bool hide_main) {
     if (!splash_contents) {
       return;
     }
@@ -173,6 +180,13 @@ class ShellView : public views::BoxLayoutView {
     // calls (such as reveal while the splash screen is still active) never
     // register a duplicate ScopedExclude for the same aura::Window.
     ClearSplashWebContents();
+
+    if (web_view_) {
+      // Keep the main WebView hidden across widget show/reveal when the shell
+      // intentionally hid the main page while waiting for a video splash timer,
+      // preventing Aura occlusion updates from marking it visible early.
+      web_view_->SetVisible(!hide_main);
+    }
 
     // Stack the splash WebView above the attached main WebView and exclude the
     // splash window from Aura occlusion tracking before attaching it.
@@ -198,8 +212,6 @@ class ShellView : public views::BoxLayoutView {
                       .SetPreferredSize(size))
         .BuildChildren();
 
-    FocusWebContents(splash_contents);
-
     splash_web_view_->SizeToPreferredSize();
     GetWidget()->LayoutRootViewIfNecessary();
   }
@@ -215,10 +227,11 @@ class ShellView : public views::BoxLayoutView {
   }
 
  private:
-  void FocusWebContents(WebContents* web_contents) {
-    if (!web_contents) {
+  void FocusWebView(views::WebView* web_view) {
+    if (!web_view || !web_view->web_contents()) {
       return;
     }
+    WebContents* web_contents = web_view->web_contents();
     bool should_focus = true;
 #if BUILDFLAG(IS_STARBOARD)
     if (CheckAndHandleRevealState(web_contents)) {
@@ -226,10 +239,19 @@ class ShellView : public views::BoxLayoutView {
     }
 #endif
     if (should_focus) {
-      if (auto* rwh =
-              web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost()) {
-        rwh->Focus();
+      // Request Views focus so FocusManager tracks this WebView and
+      // WebView::SetUpNewMainFrame() focuses its RenderWidgetHostView once a
+      // live main frame is created (for example, splash.html navigates right
+      // after LoadSplashScreenContents()). If the initial RequestFocus()
+      // activated the widget without restoring stored focus, call it again now
+      // that the widget is active so FocusManager::GetFocusedView() updates to
+      // |web_view|. Also focus |web_contents| directly so Aura FocusClient
+      // moves even if FocusManager already considered this view focused.
+      web_view->RequestFocus();
+      if (GetWidget() && GetWidget()->IsActive() && !web_view->HasFocus()) {
+        web_view->RequestFocus();
       }
+      web_contents->Focus();
     }
   }
   // Initialize the contents view contained in shell window
@@ -531,11 +553,13 @@ void ShellPlatformDelegate::LoadSplashScreenContents(Shell* shell) {
   ShellData& shell_data = shell_data_map_[shell];
 
   if (shell_data.window_widget && shell->splash_screen_web_contents()) {
-    ShellViewForWidget(shell_data.window_widget)
-        ->ShowSplashWebContents(shell->splash_screen_web_contents(),
-                                shell_data.content_size);
+    auto* shell_view = ShellViewForWidget(shell_data.window_widget);
+    shell_view->ShowSplashWebContents(shell->splash_screen_web_contents(),
+                                      shell_data.content_size,
+                                      shell->is_hiding_main_page_for_splash());
     shell_data.window_widget->GetNativeWindow()->GetHost()->Show();
     shell_data.window_widget->Show();
+    shell_view->FocusSplashWebContents();
   }
 }
 
@@ -561,7 +585,8 @@ void ShellPlatformDelegate::UpdateContents(Shell* shell) {
     if (shell_view) {
       shell_view->ClearSplashWebContents();
       if (shell_view->HasMainWebContents(shell->web_contents())) {
-        if (IsVisible()) {
+        if (IsVisible() && !IsWaitingForConcealAck()) {
+          shell_view->ShowMainWebContents();
           shell_view->FocusMainWebContents();
         }
         return;

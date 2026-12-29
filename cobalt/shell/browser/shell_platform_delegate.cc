@@ -365,6 +365,10 @@ bool ShellPlatformDelegate::IsWaitingForRevealAck() const {
   return waiting_for_reveal_ack_ || new_is_waiting;
 }
 
+bool ShellPlatformDelegate::IsWaitingForConcealAck() const {
+  return !pending_conceal_web_contents_.empty();
+}
+
 void ShellPlatformDelegate::ClearWaitingForRevealAck() {
   waiting_for_reveal_ack_ = false;
 #if defined(USE_AURA) && BUILDFLAG(IS_STARBOARD)

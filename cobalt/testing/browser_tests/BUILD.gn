@@ -505,7 +505,11 @@ test("cobalt_browsertests") {
     if (shell_use_toolkit_views) {
       sources +=
           [ "//cobalt/shell/browser/splash_screen_visibility_browsertest.cc" ]
-      deps += [ "//ui/aura" ]
+      deps += [
+        "//ui/aura",
+        "//ui/events",
+        "//ui/events:dom_keycode_converter",
+      ]
     }
   }
 
