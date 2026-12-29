@@ -116,6 +116,12 @@ STARBOARD_FEATURE(kAreaBasedVideoBufferBudget,
                   "AreaBasedVideoBufferBudget",
                   false)
 
+// By default, the media time of AC-3 and E-AC-3 passthrough playback keeps
+// advancing when the AudioTrack runs out of audio. Set the following variable
+// to true to stop it at the end of the written audio. Has no effect in tunnel
+// mode.
+STARBOARD_FEATURE(kCapPassthroughMediaTime, "CapPassthroughMediaTime", false)
+
 // Clears the punch-out video surface on the calling thread instead of posting
 // to the GPU thread.
 STARBOARD_FEATURE(kClearVideoSurfaceOnCallingThread,

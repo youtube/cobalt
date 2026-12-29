@@ -133,7 +133,7 @@ class AudioRendererPassthrough : public AudioRenderer,
   void OnDecoderConsumed();
   void OnDecoderOutput();
 
-  // The following three variables are set in the ctor.
+  // The following four variables are set in the ctor.
   const AudioStreamInfo audio_stream_info_;
   // Set when the playback is in tunnel mode.  It's shared with the tunneled
   // video decoder to enable HW A/V sync.
@@ -143,6 +143,7 @@ class AudioRendererPassthrough : public AudioRenderer,
   //       instead.  This would need to turn SbDrmSystemPrivate::Decrypt() into
   //       asynchronous, which comes with extra risks.
   const std::unique_ptr<AudioDecoder> decoder_;
+  const bool cap_media_time_;
 
   // The following three variables are set in Initialize().
   ErrorCB error_cb_;
@@ -158,6 +159,10 @@ class AudioRendererPassthrough : public AudioRenderer,
 
   mutable std::mutex mutex_;
   std::optional<AudioTrack::AudioTimestamp> stopped_timestamp_;
+  // The |updated_at_us| of the AudioTrack timestamp with which the media time
+  // reached the end of the written audio, and that media time.
+  std::optional<int64_t> underflow_updated_at_;
+  int64_t underflow_media_time_ = 0;  // microseconds
   int64_t total_frames_written_ = 0;
   int64_t seek_to_time_ = 0;            // microseconds
   int64_t first_audio_timestamp_ = -1;  // microseconds

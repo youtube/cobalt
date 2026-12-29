@@ -25,18 +25,23 @@
 #include <utility>
 #include <vector>
 
+#include "build/build_config.h"
+#include "build/buildflag.h"
 #include "starboard/android/shared/audio_decoder_passthrough.h"
 #include "starboard/android/shared/audio_track.h"
 #include "starboard/android/shared/fake_audio_track.h"
 #include "starboard/common/ref_counted.h"
 #include "starboard/common/span.h"
+#include "starboard/common/time.h"
 #include "starboard/drm.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
+#include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_util.h"
 #include "starboard/shared/starboard/player/filter/testing/test_util.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/testing/scoped_feature_list.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -511,6 +516,152 @@ TEST_F(AudioRendererPassthroughTest, GetCurrentMediaTimePausedAndPlaying) {
   EXPECT_EQ(info.media_time, 200'000);
   EXPECT_FALSE(info.is_playing);
 }
+
+#if !BUILDFLAG(IS_STARBOARD)
+// The parameter is the state of kCapPassthroughMediaTime.
+class AudioRendererPassthroughMediaTimeCapTest
+    : public AudioRendererPassthroughTest,
+      public ::testing::WithParamInterface<bool> {
+ protected:
+  static constexpr int64_t kFrameDuration = 32'000;  // 1536 samples at 48 kHz.
+  static constexpr int kFramesPerMs = 48;
+
+  AudioRendererPassthroughMediaTimeCapTest() {
+    if (GetParam()) {
+      scoped_feature_list_.InitAndEnableFeature(
+          features::kCapPassthroughMediaTime);
+    } else {
+      scoped_feature_list_.InitAndDisableFeature(
+          features::kCapPassthroughMediaTime);
+    }
+  }
+
+  // Writes the syncframes [first, last) of the stream.
+  void WriteFrames(int first, int last) {
+    ASSERT_TRUE(
+        WaitForCondition([&] { return renderer_->CanAcceptMoreData(); }));
+    InputBuffers buffers;
+    int64_t target = fake_audio_track_->written_frames();
+    for (int i = first; i < last; ++i) {
+      buffers.push_back(CreateInputBuffer(frame_, i * kFrameDuration));
+      // FakeAudioTrack counts bytes per channel as frames.
+      target += frame_.size() / audio_stream_info_.number_of_channels;
+    }
+    renderer_->WriteSamples(buffers);
+    ASSERT_TRUE(WaitForCondition(
+        [&] { return fake_audio_track_->written_frames() == target; }));
+  }
+
+  int64_t GetMediaTime() { return renderer_->GetCurrentMediaTime().media_time; }
+
+  // Expects `media_time`, plus at most the time that this call takes.
+  void ExpectMediaTime(int64_t media_time) {
+    const int64_t started_at = CurrentMonotonicTime();
+    const int64_t actual = GetMediaTime();
+    EXPECT_GE(actual, media_time);
+    EXPECT_LE(actual, media_time + CurrentMonotonicTime() - started_at);
+  }
+
+  // Plays 100 ms of 128 ms of audio, then freezes the timestamp and waits until
+  // the rest should have been played.
+  void PlayUntilUnderrun() {
+    WriteFrames(0, 4);
+    renderer_->Play();
+    ASSERT_TRUE(WaitForCondition([&] {
+      return fake_audio_track_->play_state() == AudioTrack::PlayState::kPlaying;
+    }));
+    fake_audio_track_->set_consumed_frames(100 * kFramesPerMs);
+    fake_audio_track_->set_timestamp_frozen(true);
+    ASSERT_TRUE(
+        WaitForCondition([&] { return GetMediaTime() >= 4 * kFrameDuration; }));
+  }
+
+  features::ScopedFeatureList scoped_feature_list_;
+};
+
+TEST_P(AudioRendererPassthroughMediaTimeCapTest,
+       MediaTimeAfterEndOfWrittenAudio) {
+  PlayUntilUnderrun();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const MediaTimeInfo info = renderer_->GetCurrentMediaTime();
+  EXPECT_EQ(info.is_underflow, GetParam());
+  if (GetParam()) {
+    EXPECT_EQ(info.media_time, 4 * kFrameDuration);
+  } else {
+    EXPECT_GT(info.media_time, 4 * kFrameDuration);
+  }
+}
+
+// Audio that has just been written isn't played before the AudioTrack updates
+// its timestamp.
+TEST_P(AudioRendererPassthroughMediaTimeCapTest,
+       MediaTimeWhenTimestampIsUpdatedLateAfterUnderrun) {
+  PlayUntilUnderrun();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  WriteFrames(4, 14);
+  if (GetParam()) {
+    EXPECT_EQ(GetMediaTime(), 4 * kFrameDuration);
+  } else {
+    EXPECT_GT(GetMediaTime(), 4 * kFrameDuration);
+  }
+
+  fake_audio_track_->set_consumed_frames(150 * kFramesPerMs);
+  fake_audio_track_->set_timestamp_frozen(false);
+  EXPECT_FALSE(renderer_->GetCurrentMediaTime().is_underflow);
+  ExpectMediaTime(150'000);
+}
+
+TEST_P(AudioRendererPassthroughMediaTimeCapTest, MediaTimeWithoutUnderrun) {
+  WriteFrames(0, 20);  // 640 ms.
+  renderer_->Play();
+  ASSERT_TRUE(WaitForCondition([&] {
+    return fake_audio_track_->play_state() == AudioTrack::PlayState::kPlaying;
+  }));
+  for (int ms = 50; ms <= 600; ms += 50) {
+    fake_audio_track_->set_consumed_frames(ms * kFramesPerMs);
+    ExpectMediaTime(ms * 1'000);
+  }
+}
+
+// After an underrun, some devices keep reporting the last frame position until
+// they have played as many frames again.  The cap doesn't change that.
+TEST_P(AudioRendererPassthroughMediaTimeCapTest,
+       MediaTimeWhenPositionIsPinnedAfterUnderrun) {
+  PlayUntilUnderrun();
+  WriteFrames(4, 14);
+  fake_audio_track_->set_timestamp_frozen(false);
+  ExpectMediaTime(100'000);
+}
+
+TEST_P(AudioRendererPassthroughMediaTimeCapTest, MediaTimeWhenAudioReturns) {
+  PlayUntilUnderrun();
+  WriteFrames(4, 14);
+  fake_audio_track_->set_consumed_frames(150 * kFramesPerMs);
+  fake_audio_track_->set_timestamp_frozen(false);
+  ExpectMediaTime(150'000);
+}
+
+TEST_P(AudioRendererPassthroughMediaTimeCapTest, NotCappedInTunnelMode) {
+  constexpr int kTunnelModeAudioSessionId = 42;
+  renderer_ = AudioRendererPassthrough::CreateForTesting(
+      &job_queue_, audio_stream_info_,
+      std::make_unique<AudioDecoderPassthrough>(
+          audio_stream_info_.samples_per_second),
+      [this](SbMediaAudioCodingType, std::optional<SbMediaAudioSampleType>, int,
+             int, int, std::optional<int>,
+             bool) { return std::move(pending_audio_track_); },
+      kTunnelModeAudioSessionId);
+  renderer_->Initialize([](SbPlayerError, const std::string&) {}, [] {}, [] {});
+
+  PlayUntilUnderrun();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_GT(GetMediaTime(), 4 * kFrameDuration);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         AudioRendererPassthroughMediaTimeCapTest,
+                         ::testing::Bool());
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
 }  // namespace
 }  // namespace starboard
