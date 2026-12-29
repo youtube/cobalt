@@ -300,7 +300,7 @@ jobs:
           JOBS="$(nproc)"
           [ "$JOBS" -lt 4 ] && JOBS=4
           [ "$JOBS" -gt 8 ] && JOBS=8
-          retry 3 10 gclient sync --no-history --shallow --with_branch_heads=False --with_tags=False --jobs="$JOBS"
+          retry 3 10 gclient sync --no-history --jobs="$JOBS"
 
       - name: Normalize Source mtimes for Incremental Build
         run: find src \( -path src/out -o -name .git \) -prune -o -type f -exec touch -h -t 202601010000 {} +
