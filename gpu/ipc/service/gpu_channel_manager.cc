@@ -828,13 +828,9 @@ void GpuChannelManager::OnBackgroundCleanup() {
 void GpuChannelManager::OnBackgroundCleanup() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
-  // Write the shader cache entries whose disk writes were deferred (see
-  // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
-  if (gr_shader_cache_) {
-    gr_shader_cache_->FlushPendingDiskWrites();
-  }
-#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD)
+  shader_cache_backgrounded_ = true;
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   // With kCobaltKeepWebGLContextsOnBackground, keep all GL state while a
   // stateful (WebGL/WebGPU) context is alive. The page owns that GPU state and
@@ -853,9 +849,25 @@ void GpuChannelManager::OnBackgroundCleanup() {
           base::MemoryPressureListener::MemoryPressureLevel::
               MEMORY_PRESSURE_LEVEL_CRITICAL);
     }
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+    // Flush deferred shader cache disk writes and clear in-memory entries (see
+    // kCobaltGpuShaderDiskCache); the app may be killed while in the
+    // background.
+    if (gr_shader_cache_) {
+      gr_shader_cache_->FlushAndClear();
+    }
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
     SkGraphics::PurgeAllCaches();
     return;
   }
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+  // Flush deferred shader cache disk writes and clear in-memory entries (see
+  // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
+  if (gr_shader_cache_) {
+    gr_shader_cache_->FlushAndClear();
+  }
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
   // 1. Mark all GPU channel contexts lost and destroy all GPU channels.
   for (auto& kv : gpu_channels_) {
@@ -904,20 +916,20 @@ bool GpuChannelManager::ShouldKeepGLStateOnBackground() const {
 void GpuChannelManager::OnApplicationBackgrounded() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
-  // Write the shader cache entries whose disk writes were deferred (see
-  // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
-  if (gr_shader_cache_) {
-    gr_shader_cache_->FlushPendingDiskWrites();
-  }
-#endif  // BUILDFLAG(IS_COBALT) &&
-        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
-
   if (shared_context_state_) {
     shared_context_state_->PurgeMemory(
         base::MemoryPressureListener::MemoryPressureLevel::
             MEMORY_PRESSURE_LEVEL_CRITICAL);
   }
+
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  // Flush deferred shader cache disk writes and clear in-memory entries (see
+  // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
+  if (gr_shader_cache_) {
+    gr_shader_cache_->FlushAndClear();
+  }
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
   // Release all skia caching when the application is backgrounded.
   SkGraphics::PurgeAllCaches();
@@ -930,6 +942,9 @@ void GpuChannelManager::OnApplicationBackgrounded() {
 
 void GpuChannelManager::OnApplicationForegounded() {
   application_backgrounded_ = false;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+  shader_cache_backgrounded_ = false;
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
 }
 
 void GpuChannelManager::PerformImmediateCleanup() {
@@ -976,7 +991,17 @@ void GpuChannelManager::HandleMemoryPressure(
   }
 
   if (gr_shader_cache_) {
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+    gr_shader_cache_->PurgeMemory(memory_pressure_level,
+                                  application_backgrounded_);
+#elif BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+    gr_shader_cache_->PurgeMemory(
+        memory_pressure_level,
+        application_backgrounded_ || shader_cache_backgrounded_);
+#else
     gr_shader_cache_->PurgeMemory(memory_pressure_level);
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   }
 #if BUILDFLAG(USE_DAWN) || BUILDFLAG(SKIA_USE_DAWN)
   if (dawn_caching_interface_factory()) {

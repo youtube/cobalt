@@ -20,6 +20,7 @@
 
 #if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 #include <optional>
+#include <set>
 #endif  // BUILDFLAG(IS_COBALT) &&
         // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
@@ -386,6 +387,196 @@ TEST_F(GrShaderCacheDeferredWritesTest, FlushesBeforeMemoryPressureEviction) {
   EXPECT_EQ(cache_->num_cache_entries(), 0u);
   EXPECT_EQ(num_disk_writes_, 1u);
   EXPECT_EQ(disk_cache_.count(EncodedKey(*key)), 1u);
+}
+
+// User journey: On a warm launch, Cobalt preloads shaders from disk and then
+// receives an early foreground CRITICAL memory-pressure signal before Skia's
+// first draw. Unread preloaded entries must survive so Skia still hits them on
+// startup, while already-read and newly compiled entries are flushed and
+// evicted; once the surviving entries are read, a later CRITICAL purge evicts
+// them normally.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       PreservesUnreadPreloadedEntriesOnForegroundCriticalPurge) {
+  CreateCache(/*feature_enabled=*/true);
+  auto key_unread_1 = SkData::MakeWithCString("unread_1");
+  auto key_unread_2 = SkData::MakeWithCString("unread_2");
+  auto key_read = SkData::MakeWithCString("preloaded_read");
+  auto key_stored = SkData::MakeWithCString("newly_compiled");
+  auto shader = SkData::MakeWithCString(kShader);
+
+  cache_->PopulateCache(EncodedKey(*key_unread_1), kShader);
+  cache_->PopulateCache(EncodedKey(*key_read), kShader);
+  cache_->PopulateCache(EncodedKey(*key_unread_2), kShader);
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
+    EXPECT_NE(cache_->load(*key_read), nullptr);
+    cache_->store(*key_stored, *shader);
+  }
+  EXPECT_EQ(cache_->num_cache_entries(), 4u);
+
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*is_backgrounded=*/false);
+
+  // Already-read and newly compiled entries are flushed and evicted; both
+  // unread preloaded entries stay in RAM.
+  EXPECT_EQ(num_disk_writes_, 1u);
+  EXPECT_EQ(disk_cache_.count(EncodedKey(*key_stored)), 1u);
+  EXPECT_EQ(cache_hits_, std::vector<std::string>{EncodedKey(*key_read)});
+  EXPECT_EQ(cache_->num_cache_entries(), 2u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 2u * strlen(kShader));
+
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
+    EXPECT_EQ(cache_->load(*key_read), nullptr);
+    EXPECT_EQ(cache_->load(*key_stored), nullptr);
+
+    auto loaded_1 = cache_->load(*key_unread_1);
+    ASSERT_TRUE(loaded_1);
+    EXPECT_EQ(std::string(static_cast<const char*>(loaded_1->data()),
+                          loaded_1->size()),
+              kShader);
+
+    auto loaded_2 = cache_->load(*key_unread_2);
+    ASSERT_TRUE(loaded_2);
+    EXPECT_EQ(std::string(static_cast<const char*>(loaded_2->data()),
+                          loaded_2->size()),
+              kShader);
+  }
+
+  // Once Skia has read the preloaded entries, a subsequent foreground CRITICAL
+  // purge flushes their disk-hit touches and evicts them down to 0 bytes.
+  cache_hits_.clear();
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*is_backgrounded=*/false);
+  EXPECT_EQ(cache_->num_cache_entries(), 0u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
+  EXPECT_EQ(std::set<std::string>(cache_hits_.begin(), cache_hits_.end()),
+            (std::set<std::string>{EncodedKey(*key_unread_1),
+                                   EncodedKey(*key_unread_2)}));
+}
+
+// User journey: When Cobalt is backgrounded or concealed and receives CRITICAL
+// memory pressure before all preloaded shaders were read, the cache must evict
+// every entry down to 0 bytes to minimize background RAM footprint.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       EvictsUnreadPreloadedEntriesOnBackgroundCriticalPurge) {
+  CreateCache(/*feature_enabled=*/true);
+  auto key_unread = SkData::MakeWithCString("unread_bg");
+  cache_->PopulateCache(EncodedKey(*key_unread), kShader);
+  EXPECT_EQ(cache_->num_cache_entries(), 1u);
+
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*is_backgrounded=*/true);
+  EXPECT_EQ(cache_->num_cache_entries(), 0u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
+}
+
+// User journey: During foreground startup under MODERATE memory pressure, the
+// cache trims LRU already-read/newly-stored entries down to the reduced limit
+// while preserving unread preloaded entries for upcoming first-frame draws.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       ModerateForegroundPurgePreservesUnreadPreloadedEntries) {
+  CreateCache(/*feature_enabled=*/true);
+  // kCacheLimit is 1024; MODERATE shrinks the target limit to 256 bytes.
+  const std::string blob_100(100u, 'a');
+  auto key_unread = SkData::MakeWithCString("unread_100");
+  auto key_stored_old = SkData::MakeWithCString("stored_old_100");
+  auto key_stored_new = SkData::MakeWithCString("stored_new_100");
+  auto shader_100 = SkData::MakeWithCopy(blob_100.data(), blob_100.size());
+
+  cache_->PopulateCache(EncodedKey(*key_unread), blob_100);
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
+    cache_->store(*key_stored_old, *shader_100);
+    cache_->store(*key_stored_new, *shader_100);
+  }
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 300u);
+
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*is_backgrounded=*/false);
+
+  // Evicting only the older stored entry brings usage from 300 -> 200 <= 256,
+  // skipping the unread preloaded entry at LRU and leaving the newer stored
+  // entry intact while flushing both stored blobs beforehand.
+  EXPECT_EQ(num_disk_writes_, 2u);
+  EXPECT_EQ(cache_->num_cache_entries(), 2u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 200u);
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
+    auto loaded_unread = cache_->load(*key_unread);
+    ASSERT_TRUE(loaded_unread);
+    EXPECT_EQ(std::string(static_cast<const char*>(loaded_unread->data()),
+                          loaded_unread->size()),
+              blob_100);
+    EXPECT_EQ(cache_->load(*key_stored_old), nullptr);
+    auto loaded_new = cache_->load(*key_stored_new);
+    ASSERT_TRUE(loaded_new);
+    EXPECT_EQ(std::string(static_cast<const char*>(loaded_new->data()),
+                          loaded_new->size()),
+              blob_100);
+  }
+}
+
+// User journey: When Cobalt is backgrounded or concealed while
+// kAggressiveShaderCacheLimits is also enabled, FlushAndClear() must still
+// flush pending disk writes and hit touches and clear every in-memory entry
+// (including unread preloaded entries smaller than cache_limit / 4) to 0 bytes.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       FlushAndClearEvictsAllEntriesEvenWithAggressiveLimits) {
+  feature_list_.InitWithFeatures({::features::kCobaltGpuShaderDiskCache,
+                                  ::features::kAggressiveShaderCacheLimits},
+                                 {});
+  cache_.emplace(kCacheLimit, this);
+
+  // Use 100-byte blobs (< kCacheLimit / 4 = 256 bytes) so UpdateShaderCacheSize
+  // under kAggressiveShaderCacheLimits would retain them on CRITICAL pressure.
+  const std::string blob_100(100u, 'b');
+  auto key_unread = SkData::MakeWithCString("unread_aggr");
+  auto key_read = SkData::MakeWithCString("read_aggr");
+  auto key_stored = SkData::MakeWithCString("stored_aggr");
+  auto shader_100 = SkData::MakeWithCopy(blob_100.data(), blob_100.size());
+
+  cache_->PopulateCache(EncodedKey(*key_unread), blob_100);
+  cache_->PopulateCache(EncodedKey(*key_read), blob_100);
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
+    EXPECT_NE(cache_->load(*key_read), nullptr);
+    cache_->store(*key_stored, *shader_100);
+  }
+  EXPECT_EQ(cache_->num_cache_entries(), 3u);
+  EXPECT_EQ(num_disk_writes_, 0u);
+
+  cache_->FlushAndClear();
+
+  EXPECT_EQ(num_disk_writes_, 1u);
+  EXPECT_EQ(disk_cache_.count(EncodedKey(*key_stored)), 1u);
+  EXPECT_EQ(cache_hits_, std::vector<std::string>{EncodedKey(*key_read)});
+  EXPECT_EQ(cache_->num_cache_entries(), 0u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
+}
+
+// User journey: When kCobaltGpuShaderDiskCache is disabled (control arm),
+// foreground CRITICAL memory pressure retains default Chromium eviction
+// behavior for unread preloaded entries, and FlushAndClear() is a no-op.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       EvictsUnreadPreloadedEntriesWhenFeatureDisabled) {
+  CreateCache(/*feature_enabled=*/false);
+  auto key_unread = SkData::MakeWithCString("unread_disabled");
+  cache_->PopulateCache(EncodedKey(*key_unread), kShader);
+  EXPECT_EQ(cache_->num_cache_entries(), 1u);
+
+  cache_->FlushAndClear();
+  EXPECT_EQ(cache_->num_cache_entries(), 1u);
+
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*is_backgrounded=*/false);
+  EXPECT_EQ(cache_->num_cache_entries(), 0u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
 }
 
 TEST_F(GrShaderCacheDeferredWritesTest, DoesNotFlushForIncognito) {

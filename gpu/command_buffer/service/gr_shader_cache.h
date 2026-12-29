@@ -65,8 +65,15 @@ class RASTER_EXPORT GrShaderCache
 
   void PopulateCache(const std::string& key, const std::string& data);
   void CacheClientIdOnDisk(int32_t client_id);
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  void PurgeMemory(
+      base::MemoryPressureListener::MemoryPressureLevel memory_pressure_level,
+      bool is_backgrounded = false);
+#else
   void PurgeMemory(
       base::MemoryPressureListener::MemoryPressureLevel memory_pressure_level);
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
   // base::trace_event::MemoryDumpProvider implementation.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
@@ -81,6 +88,11 @@ class RASTER_EXPORT GrShaderCache
   // Writes the entries whose disk writes were deferred. No-op unless
   // kCobaltGpuShaderDiskCache was enabled when the cache was created.
   void FlushPendingDiskWrites();
+
+  // Flushes deferred disk writes and hit touches, then clears all in-memory
+  // entries to 0 bytes regardless of memory-pressure limit features. No-op
+  // unless kCobaltGpuShaderDiskCache was enabled when the cache was created.
+  void FlushAndClear();
 #endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
         // BUILDFLAG(IS_STARBOARD))
 

@@ -436,6 +436,12 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
   int context_lost_count_ = 0;
 
   bool application_backgrounded_ = false;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+  // GPU-main-thread-only concealed state updated by OnBackgroundCleanup() and
+  // cleared by OnApplicationForegounded(), leaving application_backgrounded_
+  // (read on the IO thread by GpuChannelMessageFilter) unchanged.
+  bool shader_cache_backgrounded_ = false;
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
 
   THREAD_CHECKER(thread_checker_);
 

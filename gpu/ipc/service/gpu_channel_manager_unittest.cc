@@ -27,6 +27,9 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/test/scoped_feature_list.h"
 #include "gpu/config/gpu_finch_features.h"
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#include "base/base64.h"
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace gpu {
@@ -74,6 +77,19 @@ class GpuChannelManagerTest : public GpuChannelTestCommon {
         ->OnMemoryAllocatedChange(id, old_size, new_size,
                                   GpuPeakMemoryAllocationSource::UNKNOWN);
   }
+
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  raster::GrShaderCache* EmplaceGrShaderCache(size_t cache_limit) {
+    channel_manager()->gr_shader_cache_.emplace(cache_limit, channel_manager());
+    return channel_manager()->gr_shader_cache();
+  }
+
+  void HandleMemoryPressure(
+      base::MemoryPressureListener::MemoryPressureLevel level) {
+    channel_manager()->HandleMemoryPressure(level);
+  }
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_COBALT)
   void TestApplicationBackgrounded(ContextType type,
@@ -176,6 +192,121 @@ TEST_F(GpuChannelManagerTest, OnBackgroundedWithoutWebGLKeepContextsEnabled) {
       features::kCobaltKeepWebGLContextsOnBackground);
   TestApplicationBackgrounded(CONTEXT_TYPE_OPENGLES2, true);
 }
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+// User journey: On a warm Starboard launch, GpuChannelManager receives
+// CRITICAL memory pressure while foreground, then conceals via
+// OnBackgroundCleanup(). Unread preloaded GrShaderCache entries must survive
+// foreground CRITICAL pressure and be evicted immediately during conceal
+// cleanup without altering application_backgrounded_ state.
+TEST_F(GpuChannelManagerTest,
+       OnBackgroundCleanupEvictsUnreadPreloadedShadersAfterForegroundPurge) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Foreground CRITICAL pressure keeps unread preloaded shaders.
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Starboard conceal via OnBackgroundCleanup() flushes and clears unread
+  // preloaded shaders to 0 bytes without changing application_backgrounded_.
+  channel_manager()->OnBackgroundCleanup();
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+#if BUILDFLAG(IS_STARBOARD)
+  // Late-arriving unread preloaded entries populated after conceal cleanup are
+  // evicted by concealed CRITICAL pressure, and foregrounding restores
+  // foreground protection.
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  channel_manager()->OnApplicationForegounded();
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+#endif  // BUILDFLAG(IS_STARBOARD)
+}
+
+// User journey: When kCobaltGpuShaderDiskCache is disabled (control arm),
+// OnBackgroundCleanup() and OnApplicationBackgrounded() must not run the
+// feature-gated cache clear, while foreground CRITICAL memory pressure retains
+// default eviction of unread preloaded entries.
+TEST_F(GpuChannelManagerTest,
+       FeatureDisabledPreservesPreExistingPurgeAndConcealBehavior) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnBackgroundCleanup();
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnApplicationBackgrounded();
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnApplicationForegounded();
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+}
+
+// User journey: On Android, hiding the app invokes OnApplicationBackgrounded()
+// and resuming invokes OnApplicationForegounded(). Unread preloaded shaders
+// must be evicted on backgrounding and on subsequent background CRITICAL
+// pressure, and protected again once foregrounded.
+TEST_F(
+    GpuChannelManagerTest,
+    OnApplicationBackgroundedEvictsUnreadPreloadedShadersAndRestoresOnResume) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Backgrounding evicts unread preloaded shaders immediately even if no
+  // subsequent CRITICAL signal arrives.
+  channel_manager()->OnApplicationBackgrounded();
+  EXPECT_TRUE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  // Any unread entries populated while backgrounded are also evicted on
+  // CRITICAL pressure.
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  // Foregrounding restores foreground protection for unread preloaded entries.
+  channel_manager()->OnApplicationForegounded();
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+}
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #else
 TEST_F(GpuChannelManagerTest, OnBackgroundedWithWebGL) {
   TestApplicationBackgrounded(CONTEXT_TYPE_WEBGL2, false);
