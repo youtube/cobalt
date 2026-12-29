@@ -173,7 +173,11 @@ void StarboardCdm::SetServerCertificate(
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
   LOG(INFO) << "StarboardCdm - Set server cert - size:" << certificate.size();
 
-  if (!starboard_drm_api_->IsServerCertificateUpdatable(sb_drm_)) {
+  const bool is_updatable =
+      starboard_drm_api_->IsServerCertificateUpdatable(sb_drm_);
+  base::UmaHistogramBoolean(kIsDrmServerCertificateUpdatableHistogram,
+                            is_updatable);
+  if (!is_updatable) {
     LOG(WARNING)
         << "Trying to update cert, but DRM system does not support it.";
     promise->reject(CdmPromise::Exception::NOT_SUPPORTED_ERROR, 0,
@@ -189,11 +193,15 @@ void StarboardCdm::SetServerCertificate(
 
   uint32_t promise_id = promises_.SavePromise(std::move(promise));
 
+  const base::ElapsedTimer timer;
   ticket_to_server_certificate_updated_map_.insert(
-      std::make_pair(ticket, promise_id));
+      {ticket, {.promise_id = promise_id, .start_time = timer.start_time()}});
 
   starboard_drm_api_->UpdateServerCertificate(
       sb_drm_, ticket, certificate.data(), certificate.size());
+  RecordSbDrmLatency(kSbDrmUpdateServerCertificateHistogram,
+                     "SbDrmUpdateServerCertificate()", timer.Elapsed(),
+                     /*min=*/base::Microseconds(10), /*max=*/base::Seconds(10));
 }
 
 void StarboardCdm::CreateSessionAndGenerateRequest(
@@ -521,10 +529,10 @@ void StarboardCdm::OnSessionKeyStatusChanged(const std::string& session_id,
                                                    std::move(keys_info)));
 }
 
-void StarboardCdm::OnServerCertificateUpdated(
-    int ticket,
-    SbDrmStatus status,
-    const std::string& error_message) {
+void StarboardCdm::OnServerCertificateUpdated(int ticket,
+                                              SbDrmStatus status,
+                                              const std::string& error_message,
+                                              base::TimeTicks callback_time) {
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
   LOG(INFO) << "Receiving server certificate updated notification from drm"
             << " system (" << sb_drm_ << "), ticket: " << ticket
@@ -536,15 +544,22 @@ void StarboardCdm::OnServerCertificateUpdated(
     return;
   }
 
+  // Erased before settling the promise, which can run arbitrary code.
+  const ServerCertificateUpdate update = iter->second;
+  ticket_to_server_certificate_updated_map_.erase(iter);
+
+  RecordSbDrmLatency(kSbDrmUpdateServerCertificateToCallbackHistogram,
+                     "SbDrmUpdateServerCertificate() to callback",
+                     callback_time - update.start_time,
+                     /*min=*/base::Microseconds(10), /*max=*/base::Seconds(10));
+
   if (status == kSbDrmStatusSuccess) {
-    promises_.ResolvePromise(iter->second);
+    promises_.ResolvePromise(update.promise_id);
   } else {
-    promises_.RejectPromise(iter->second,
+    promises_.RejectPromise(update.promise_id,
                             CdmPromise::Exception::INVALID_STATE_ERROR, 0,
                             "Failure to update Certificate.");
   }
-
-  ticket_to_server_certificate_updated_map_.erase(iter);
 }
 
 void StarboardCdm::OnSessionClosed(const std::string& session_id) {
@@ -659,15 +674,18 @@ void StarboardCdm::OnServerCertificateUpdatedFunc(SbDrmSystem sb_drm,
                                                   int ticket,
                                                   SbDrmStatus status,
                                                   const char* error_message) {
+  // Taken before posting, so that the recorded latency doesn't include the time
+  // the task spends queued.
+  const base::TimeTicks callback_time = base::TimeTicks::Now();
   DCHECK(context);
   StarboardCdm* cdm = static_cast<StarboardCdm*>(context);
   DCHECK_EQ(sb_drm, cdm->sb_drm_);
 
   cdm->task_runner_->PostTask(
-      FROM_HERE,
-      base::BindOnce(&StarboardCdm::OnServerCertificateUpdated,
-                     cdm->weak_factory_.GetWeakPtr(), ticket, status,
-                     error_message ? std::string(error_message) : ""));
+      FROM_HERE, base::BindOnce(&StarboardCdm::OnServerCertificateUpdated,
+                                cdm->weak_factory_.GetWeakPtr(), ticket, status,
+                                error_message ? std::string(error_message) : "",
+                                callback_time));
 }
 
 // static

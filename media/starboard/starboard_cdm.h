@@ -27,6 +27,7 @@
 
 #include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/time/time.h"
 #include "media/base/callback_registry.h"
 #include "media/base/cdm_config.h"
 #include "media/base/cdm_context.h"
@@ -104,7 +105,14 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
   typedef std::unordered_map<int, SessionUpdateRequest>
       TicketToSessionUpdateRequestMap;
 
-  typedef std::unordered_map<int, uint32_t> TicketToServerCertificateUpdatedMap;
+  // Stores context of |SetServerCertificate|.
+  struct ServerCertificateUpdate {
+    uint32_t promise_id;
+    // When SbDrmUpdateServerCertificate() was called.
+    base::TimeTicks start_time;
+  };
+  typedef std::unordered_map<int, ServerCertificateUpdate>
+      TicketToServerCertificateUpdatedMap;
 
   // Stores context of |Session::Update|.
   struct SessionUpdate {
@@ -144,9 +152,11 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
                                  CdmKeysInfo keys_info,
                                  bool has_additional_usable_keys);
 
+  // |callback_time| is when the DRM system reported |status|.
   void OnServerCertificateUpdated(int ticket,
                                   SbDrmStatus status,
-                                  const std::string& error_message);
+                                  const std::string& error_message,
+                                  base::TimeTicks callback_time);
   void OnSessionClosed(const std::string& session_id);
 
   // SbDrm functions

@@ -573,6 +573,21 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.IsDrmServerCertificateUpdatable" enum="Boolean"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of DRM server certificate support across Starboard implementations. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records whether the DRM system supports updating its server certificate, as
+    reported by SbDrmIsServerCertificateUpdatable(). Recorded every time the app
+    calls MediaKeys.setServerCertificate() with a non-empty certificate,
+    including when updating isn't supported and the call resolves with false.
+    DRM systems the app never sets a certificate on are not counted.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbAudioSinkCreate{Occurrence}"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard audio sink creation latency. -->
@@ -709,6 +724,45 @@ Always run the pretty print utility on this file after editing:
     when the underlying SbDrmSystem is valid, including calls that return null
     or empty. It is usually called after DRM sessions have populated the
     metrics, so the payload can be larger than for a newly created DRM system.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificate"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM server certificate update latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmUpdateServerCertificate() Starboard call
+    that StarboardCdm makes for MediaKeys.setServerCertificate(). Only the
+    synchronous call is timed, on the CDM sequence, and it is recorded whether
+    or not the update succeeds. The call is only made if
+    SbDrmIsServerCertificateUpdatable() returns true, so nothing is recorded on
+    platforms that don't support it. See
+    Cobalt.Media.IsDrmServerCertificateUpdatable for how common support is, and
+    Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificateToCallback for the
+    time until the DRM system reports the result.
+  </summary>
+</histogram>
+
+<histogram
+    name="Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificateToCallback"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM server certificate update latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Time from the SbDrmUpdateServerCertificate() Starboard call that
+    StarboardCdm makes for MediaKeys.setServerCertificate() until the DRM system
+    runs its callback to report the result. Recorded for both successful and
+    failed updates, but not if the CDM is destroyed before it handles the
+    result. The time the result waits to be handled on the CDM sequence is not
+    included. On Widevine-based ports the callback runs inside the call, so this
+    is about the same as
+    Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificate; it is longer on
+    platforms that finish the update asynchronously.
   </summary>
 </histogram>
 
