@@ -89,6 +89,11 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     on_update_session_ = std::move(closure);
   }
 
+  // Sets a closure to run inside every CloseSession() call.
+  void set_on_close_session(base::RepeatingClosure closure) {
+    on_close_session_ = std::move(closure);
+  }
+
   // Configures GetMetrics() to return |metrics| (or nullptr if std::nullopt).
   // When |reported_size_override| is set, writes that value to |*size| instead
   // of |metrics->size()| (for testing invalid/oversized sizes).
@@ -115,6 +120,7 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     return generate_session_update_request_count_;
   }
   int update_session_count() const { return update_session_count_; }
+  int close_session_count() const { return close_session_count_; }
 
   // Answers and consumes the pending GenerateSessionUpdateRequest() call by
   // invoking its callback with a successful license request for |session_id|.
@@ -128,6 +134,7 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   bool create_succeeds_ = true;
   base::RepeatingClosure on_generate_session_update_request_;
   base::RepeatingClosure on_update_session_;
+  base::RepeatingClosure on_close_session_;
   std::optional<std::string> metrics_;
   std::optional<int> reported_size_override_;
   int next_handle_id_ = 1;
@@ -136,6 +143,7 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   int get_metrics_count_ = 0;
   int generate_session_update_request_count_ = 0;
   int update_session_count_ = 0;
+  int close_session_count_ = 0;
   // The DRM system, context and update request callback of the most recent
   // successful CreateSystem() call.
   SbDrmSystem last_created_drm_system_ = kSbDrmSystemInvalid;
