@@ -31,6 +31,7 @@ import android.media.UnsupportedSchemeException;
 import android.os.Build;
 import android.util.Base64;
 import androidx.annotation.RequiresApi;
+import androidx.annotation.VisibleForTesting;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -176,6 +177,7 @@ public class MediaDrmBridge {
     }
 
     if (!mediaDrmBridge.createMediaCrypto()) {
+      mediaDrmBridge.destroy();
       return null;
     }
 
@@ -361,7 +363,7 @@ public class MediaDrmBridge {
 
   @CalledByNative
   byte[] getMetricsInBase64() {
-    if (Build.VERSION.SDK_INT < 28) {
+    if (Build.VERSION.SDK_INT < 28 || mMediaDrm == null) {
       return null;
     }
     byte[] metrics;
@@ -385,8 +387,13 @@ public class MediaDrmBridge {
 
   private MediaDrmBridge(String keySystem, UUID schemeUUID, long nativeMediaDrmBridge)
       throws android.media.UnsupportedSchemeException {
+    this(keySystem, schemeUUID, nativeMediaDrmBridge, new MediaDrm(schemeUUID));
+  }
+
+  @VisibleForTesting
+  MediaDrmBridge(String keySystem, UUID schemeUUID, long nativeMediaDrmBridge, MediaDrm mediaDrm) {
     mSchemeUUID = schemeUUID;
-    mMediaDrm = new MediaDrm(schemeUUID);
+    mMediaDrm = mediaDrm;
 
     // Get info of hdcp connection
     if (Build.VERSION.SDK_INT >= 29) {
@@ -699,6 +706,19 @@ public class MediaDrmBridge {
       throw new IllegalStateException("Called release with null mMediaDrm.");
     }
 
+    // Detach listeners before teardown because MediaDrm.close() does not clear its internal
+    // listener map; use API-24-compatible setOn*Listener(null) (clearOn*Listener requires API 29).
+    try {
+      mMediaDrm.setOnEventListener(null);
+    } catch (Exception e) {
+      Log.e(TAG, "Failed to clear MediaDrm event listener: ", e);
+    }
+    try {
+      mMediaDrm.setOnKeyStatusChangeListener((MediaDrm.OnKeyStatusChangeListener) null, null);
+    } catch (Exception e) {
+      Log.e(TAG, "Failed to clear MediaDrm key status listener: ", e);
+    }
+
     // Close all open sessions.
     for (ByteBuffer sessionIdByteBuffer : mSessionIds.keySet()) {
       byte[] sessionId = sessionIdByteBuffer.array();
@@ -715,19 +735,30 @@ public class MediaDrmBridge {
     }
     mSessionIds.clear();
 
-    // Close mMediaCryptoSession if it's open.
-    if (mMediaCryptoSession != null) {
-      closeMediaDrmSession(mMediaCryptoSession);
-      mMediaCryptoSession = null;
-    }
-
-    if (mMediaDrm != null) {
-      if (Build.VERSION.SDK_INT >= 28) {
-        closeMediaDrmV28(mMediaDrm);
-      } else {
-        releaseMediaDrmDeprecated(mMediaDrm);
+    // Release mMediaCrypto before closing mMediaCryptoSession and mMediaDrm so ICryptoPlugin drops
+    // its reference to the crypto session before the session and MediaDrm are torn down.
+    try {
+      if (mMediaCrypto != null) {
+        MediaCrypto mediaCrypto = mMediaCrypto;
+        mMediaCrypto = null;
+        mediaCrypto.release();
       }
-      mMediaDrm = null;
+    } finally {
+      // Close mMediaCryptoSession if it's open.
+      if (mMediaCryptoSession != null) {
+        closeMediaDrmSession(mMediaCryptoSession);
+        mMediaCryptoSession = null;
+      }
+
+      if (mMediaDrm != null) {
+        MediaDrm mediaDrm = mMediaDrm;
+        mMediaDrm = null;
+        if (Build.VERSION.SDK_INT >= 28) {
+          closeMediaDrmV28(mediaDrm);
+        } else {
+          releaseMediaDrmDeprecated(mediaDrm);
+        }
+      }
     }
   }
 
