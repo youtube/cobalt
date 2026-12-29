@@ -83,7 +83,12 @@ blink_modules_sources("service_worker") {
     "//third_party/blink/renderer/modules/payments:payments",
     "//third_party/blink/renderer/modules/push_messaging:push_messaging",
   ]
-  if (!is_cobalt) {
+  if (is_cobalt) {
+    deps_in_modules -= [
+      "//third_party/blink/renderer/modules/background_fetch:background_fetch",
+      "//third_party/blink/renderer/modules/payments:payments",
+    ]
+  } else {
     deps_in_modules += [
       "//third_party/blink/renderer/modules/hid:hid",
       "//third_party/blink/renderer/modules/webusb:webusb",
