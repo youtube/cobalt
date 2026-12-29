@@ -337,7 +337,7 @@ void Player::OnWebPlayerBoundsChanged(const WasmPlayerBounds& bounds) {
     return;
   }
   is_placed_by_web_player_ = true;
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return;
   }
   sb_player_interface_->SetBounds(sb_player_, bounds.z_index, bounds.x,
@@ -345,9 +345,8 @@ void Player::OnWebPlayerBoundsChanged(const WasmPlayerBounds& bounds) {
 }
 
 void Player::PublishPlayerState() {
-  // Check SbPlayerIsValid() rather than is_valid(): an errored player still
-  // publishes its state (as not playing).
-  if (!SbPlayerIsValid(sb_player_)) {
+  // An errored player still publishes its state (as not playing).
+  if (!is_valid()) {
     return;
   }
   WasmPlayerState state;
@@ -364,8 +363,8 @@ void Player::DestroySbPlayer() {
   // Unregister first to stop cross-thread PlayerRegistry callbacks before
   // tearing down player state.
   Unregister();
-  // Check SbPlayerIsValid() directly: an errored player still owns an SbPlayer.
-  if (SbPlayerIsValid(sb_player_)) {
+  // An errored player still owns an SbPlayer.
+  if (is_valid()) {
     sb_player_interface_->Destroy(sb_player_);
     sb_player_ = kSbPlayerInvalid;
   }
@@ -374,7 +373,7 @@ void Player::DestroySbPlayer() {
 }
 
 void Player::Seek(int64_t seek_to_timestamp) {
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return;
   }
   // The seek flushes the decoders: what was written before it, and what the
@@ -391,7 +390,7 @@ void Player::Seek(int64_t seek_to_timestamp) {
 
 void Player::UpdateAudioStreamInfo(
     const guest::CobaltMediaAudioStreamInfo& stream_info) {
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return;
   }
   // Tracks are fixed at creation; codec compatibility is checked by the guest
@@ -407,7 +406,7 @@ void Player::UpdateAudioStreamInfo(
 
 void Player::UpdateVideoStreamInfo(
     const guest::CobaltMediaVideoStreamInfo& stream_info) {
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return;
   }
   VideoStreamInfo info(stream_info);
@@ -424,7 +423,7 @@ void Player::UpdateVideoStreamInfo(
 
 CobaltPlayerWriteResult Player::WriteAudioSamples(
     base::span<const guest::CobaltPlayerAudioSample> samples) {
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
   }
   if (!audio_stream_info_) {
@@ -487,7 +486,7 @@ CobaltPlayerWriteResult Player::WriteAudioSamples(
 
 CobaltPlayerWriteResult Player::WriteVideoSamples(
     base::span<const guest::CobaltPlayerVideoSample> samples) {
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
   }
   if (!video_stream_info_) {
@@ -572,7 +571,7 @@ CobaltPlayerWriteResult Player::WriteVideoSamples(
 CobaltPlayerWriteResult Player::WriteEndOfStream(CobaltMediaType media_type) {
   DCHECK(media_type == COBALT_MEDIA_TYPE_AUDIO ||
          media_type == COBALT_MEDIA_TYPE_VIDEO);
-  if (!is_valid()) {
+  if (!is_valid() || has_error_) {
     return COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
   }
   const bool is_audio = media_type == COBALT_MEDIA_TYPE_AUDIO;
@@ -607,7 +606,8 @@ void Player::SetBounds(int32_t z_index,
                        int32_t y,
                        int32_t width,
                        int32_t height) {
-  if (!is_valid() || is_placed_by_web_player_ || width < 0 || height < 0) {
+  if (!is_valid() || has_error_ || is_placed_by_web_player_ || width < 0 ||
+      height < 0) {
     return;
   }
   sb_player_interface_->SetBounds(sb_player_, z_index, x, y, width, height);
@@ -617,7 +617,7 @@ bool Player::SetPlaybackRate(double playback_rate) {
   constexpr double kMinPlaybackRate = 0.0;
   constexpr double kMaxPlaybackRate = 16.0;
   // Reject NaN explicitly because std::clamp() propagates it.
-  if (!is_valid() || std::isnan(playback_rate)) {
+  if (!is_valid() || has_error_ || std::isnan(playback_rate)) {
     return false;
   }
   playback_rate = std::clamp(playback_rate, kMinPlaybackRate, kMaxPlaybackRate);
@@ -632,7 +632,7 @@ bool Player::SetPlaybackRate(double playback_rate) {
 void Player::SetVolume(double volume) {
   constexpr double kMinVolume = 0.0;
   constexpr double kMaxVolume = 1.0;
-  if (!is_valid() || std::isnan(volume)) {
+  if (!is_valid() || has_error_ || std::isnan(volume)) {
     return;
   }
   volume_ = std::clamp(volume, kMinVolume, kMaxVolume);
@@ -642,7 +642,7 @@ void Player::SetVolume(double volume) {
 
 void Player::GetInfo(CobaltPlayerInfo* info) {
   SbPlayerInfo sb_info = {};
-  if (is_valid()) {
+  if (is_valid() && !has_error_) {
     sb_player_interface_->GetInfo(sb_player_, &sb_info);
   }
   FromSbPlayerInfo(sb_info, info);
@@ -705,7 +705,7 @@ void Player::OnSbDeallocateSample(SbPlayer sb_player,
 
 void Player::RunDecoderStatus(SbMediaType type, int ticket) {
   // A request from before the last Seek() is dropped: Starboard asks again.
-  if (!is_valid() || ticket != ticket_) {
+  if (!is_valid() || has_error_ || ticket != ticket_) {
     return;
   }
   CobaltMediaType media_type;
@@ -745,7 +745,7 @@ void Player::HandleDeallocateSample(const void* sample_buffer) {
 
 void Player::RunStatus(SbPlayerState state, int ticket) {
   // Always deliver kSbPlayerStateInitialized even if Seek() advanced `ticket_`.
-  if (!is_valid() ||
+  if (!is_valid() || has_error_ ||
       (ticket != ticket_ && state != kSbPlayerStateInitialized)) {
     return;
   }
@@ -760,9 +760,7 @@ void Player::RunStatus(SbPlayerState state, int ticket) {
 }
 
 void Player::RunError(SbPlayerError error, const std::string& message) {
-  // Check SbPlayerIsValid() rather than is_valid() since `has_error_` is
-  // already true.
-  if (!SbPlayerIsValid(sb_player_)) {
+  if (!is_valid()) {
     return;
   }
   PublishPlayerState();

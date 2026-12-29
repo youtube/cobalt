@@ -90,9 +90,12 @@ class Player final : public WasmResource,
          CobaltRuntimeErrorMessage* error_message);
   ~Player() override;
 
-  bool is_valid() const { return SbPlayerIsValid(sb_player_) && !has_error_; }
+  // True if SbPlayerCreate() made a player, also after the player has reported
+  // an error.
+  bool is_valid() const { return SbPlayerIsValid(sb_player_); }
 
-  // Starboard player operations (no-ops when is_valid() is false).
+  // Starboard player operations (no-ops when is_valid() is false, or after the
+  // player has reported an error).
   void Seek(int64_t seek_to_timestamp);
   void UpdateAudioStreamInfo(
       const guest::CobaltMediaAudioStreamInfo& stream_info);
@@ -117,7 +120,7 @@ class Player final : public WasmResource,
   // Clamps rate to [0, 16] and volume to [0, 1]; ignores NaN.
   bool SetPlaybackRate(double playback_rate);
   void SetVolume(double volume);
-  // Fills `info` with zeros if is_valid() is false.
+  // Fills `info` with zeros if is_valid() is false, or after an error.
   void GetInfo(CobaltPlayerInfo* info);
 
  private:

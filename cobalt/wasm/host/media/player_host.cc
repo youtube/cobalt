@@ -101,12 +101,12 @@ CobaltRuntimeHandle cobalt_player_create(
       std::move(decoder_status_callback), std::move(status_callback),
       std::move(error_callback), error_message);
   if (!player->is_valid()) {
-    // The constructor wrote why. If the platform made the player and the
-    // player reported an error at once, there is no reason to write:
-    // `error_message` stays as the guest passed it.
+    // The constructor wrote why.
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
-  // Safe: Player::is_valid() guarantees `env` did not fault during creation.
+  // A player that has reported an error already is kept: its ErrorCallback
+  // runs after create() returns, as for an error that comes later.
+  // Safe: the constructor makes no SbPlayer after `env` has faulted.
   const CobaltRuntimeHandle player_handle = env->AddResource(std::move(player));
   // The SbPlayer uses the SbDrmSystem until the player is destroyed. `env` is
   // null if AddResource() faulted, so check the handle first.
