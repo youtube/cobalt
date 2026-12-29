@@ -193,10 +193,13 @@ void StarboardCdm::SetServerCertificate(
 
   uint32_t promise_id = promises_.SavePromise(std::move(promise));
 
-  const base::ElapsedTimer timer;
-  ticket_to_server_certificate_updated_map_.insert(
-      {ticket, {.promise_id = promise_id, .start_time = timer.start_time()}});
+  // Inserted before starting the timer, so that the latencies don't include it.
+  auto iter = ticket_to_server_certificate_updated_map_
+                  .insert({ticket, {.promise_id = promise_id}})
+                  .first;
 
+  const base::ElapsedTimer timer;
+  iter->second.start_time = timer.start_time();
   starboard_drm_api_->UpdateServerCertificate(
       sb_drm_, ticket, certificate.data(), certificate.size());
   RecordSbDrmLatency(kSbDrmUpdateServerCertificateHistogram,

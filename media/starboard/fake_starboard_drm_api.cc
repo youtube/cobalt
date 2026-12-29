@@ -137,6 +137,8 @@ void FakeStarboardDrmApi::RunServerCertificateUpdatedCallback(
     int ticket,
     SbDrmStatus status) {
   CheckLive(last_created_drm_system_);
+  // Tickets are only unique within a DRM system.
+  CHECK_EQ(live_systems_.size(), 1u);
   server_certificate_updated_callback_(last_created_drm_system_, context_,
                                        ticket, status,
                                        /*error_message=*/nullptr);

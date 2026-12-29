@@ -143,7 +143,8 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   void RunSessionUpdateRequestCallback(std::string_view session_id);
 
   // Invokes the server certificate updated callback of the most recently
-  // created DRM system, which must still be live, with |ticket| and |status|.
+  // created DRM system, which must be the only live one, with |ticket| and
+  // |status|.
   void RunServerCertificateUpdatedCallback(int ticket, SbDrmStatus status);
 
  private:
