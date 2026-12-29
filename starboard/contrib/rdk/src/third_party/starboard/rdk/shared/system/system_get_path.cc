@@ -143,7 +143,7 @@ bool GetContentDirectory(char* out_path, int path_size) {
     std::string contentPath;
     while (getline(pathsStream, contentPath, ':')) {
       if (IsValidContentDirectory(contentPath.c_str())) {
-        return (starboard::strlcat<char>(out_path, contentPath.c_str(),
+        return (starboard::strlcpy<char>(out_path, contentPath.c_str(),
                                          path_size) < path_size);
       }
     }
