@@ -21,6 +21,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/functional/callback.h"
 #include "media/starboard/starboard_drm_api.h"
 
 namespace media {
@@ -78,6 +79,16 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
 
   void set_create_succeeds(bool succeeds) { create_succeeds_ = succeeds; }
 
+  // Sets a closure to run inside every GenerateSessionUpdateRequest() call.
+  void set_on_generate_session_update_request(base::RepeatingClosure closure) {
+    on_generate_session_update_request_ = std::move(closure);
+  }
+
+  // Sets a closure to run inside every UpdateSession() call.
+  void set_on_update_session(base::RepeatingClosure closure) {
+    on_update_session_ = std::move(closure);
+  }
+
   // Configures GetMetrics() to return |metrics| (or nullptr if std::nullopt).
   // When |reported_size_override| is set, writes that value to |*size| instead
   // of |metrics->size()| (for testing invalid/oversized sizes).
@@ -115,6 +126,8 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   void CheckLive(SbDrmSystem drm_system) const;
 
   bool create_succeeds_ = true;
+  base::RepeatingClosure on_generate_session_update_request_;
+  base::RepeatingClosure on_update_session_;
   std::optional<std::string> metrics_;
   std::optional<int> reported_size_override_;
   int next_handle_id_ = 1;

@@ -56,6 +56,9 @@ void FakeStarboardDrmApi::GenerateSessionUpdateRequest(
   CheckLive(drm_system);
   ++generate_session_update_request_count_;
   pending_request_ = PendingRequest{.drm_system = drm_system, .ticket = ticket};
+  if (on_generate_session_update_request_) {
+    on_generate_session_update_request_.Run();
+  }
 }
 
 void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
@@ -66,6 +69,9 @@ void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
                                         int session_id_size) {
   CheckLive(drm_system);
   ++update_session_count_;
+  if (on_update_session_) {
+    on_update_session_.Run();
+  }
 }
 
 void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,

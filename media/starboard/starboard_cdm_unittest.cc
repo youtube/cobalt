@@ -22,8 +22,10 @@
 #include "base/containers/to_vector.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "media/base/cdm_config.h"
 #include "media/base/mock_filters.h"
 #include "media/base/starboard/sbmedia_histograms.h"
@@ -54,7 +56,8 @@ class StarboardCdmTest : public ::testing::Test {
         base::DoNothing(), base::DoNothing(), base::DoNothing(), &fake_api_);
   }
 
-  base::test::SingleThreadTaskEnvironment task_environment_;
+  base::test::SingleThreadTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   FakeStarboardDrmApi fake_api_;
   base::HistogramTester histogram_tester_;
 };
@@ -172,6 +175,9 @@ TEST_F(StarboardCdmTest, GetDrmMetricsSkipsCallAndUmaWhenDrmSystemInvalid) {
 }
 
 TEST_F(StarboardCdmTest, GenerateSessionUpdateRequestRecordsLatency) {
+  constexpr base::TimeDelta kCallTime = base::Milliseconds(30);
+  fake_api_.set_on_generate_session_update_request(base::BindLambdaForTesting(
+      [&]() { task_environment_.AdvanceClock(kCallTime); }));
   auto cdm = CreateCdm();
   ASSERT_TRUE(cdm->HasValidSbDrm());
 
@@ -188,9 +194,15 @@ TEST_F(StarboardCdmTest, GenerateSessionUpdateRequestRecordsLatency) {
   EXPECT_EQ(fake_api_.generate_session_update_request_count(), 1);
   histogram_tester_.ExpectTotalCount(
       kSbDrmGenerateSessionUpdateRequestHistogram, 1);
+  EXPECT_EQ(histogram_tester_.GetTotalSum(
+                kSbDrmGenerateSessionUpdateRequestHistogram),
+            kCallTime.InMicroseconds());
 }
 
 TEST_F(StarboardCdmTest, UpdateSessionRecordsLatency) {
+  constexpr base::TimeDelta kCallTime = base::Milliseconds(20);
+  fake_api_.set_on_update_session(base::BindLambdaForTesting(
+      [&]() { task_environment_.AdvanceClock(kCallTime); }));
   auto cdm = CreateCdm();
   ASSERT_TRUE(cdm->HasValidSbDrm());
   std::string session_id;
@@ -211,6 +223,8 @@ TEST_F(StarboardCdmTest, UpdateSessionRecordsLatency) {
       std::make_unique<MockCdmPromise>(/*expect_success=*/false));
   EXPECT_EQ(fake_api_.update_session_count(), 1);
   histogram_tester_.ExpectTotalCount(kSbDrmUpdateSessionHistogram, 1);
+  EXPECT_EQ(histogram_tester_.GetTotalSum(kSbDrmUpdateSessionHistogram),
+            kCallTime.InMicroseconds());
 }
 
 TEST_F(StarboardCdmTest, UpdateSessionSkipsCallAndUmaForUnknownSession) {
