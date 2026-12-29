@@ -61,9 +61,9 @@ class Fetch final : public WasmResource, public FetchBackend::Client {
   // Starts the request, with the fetch backend of the env. `request` is the
   // guest's request, in the guest's memory: the backend reads its strings
   // and arrays, so the instance can be dead after this. False if the env has
-  // no backend, or if the backend makes no request: the caller then destroys
-  // this object.
-  bool Start(const guest::CobaltFetchRequest& request);
+  // no backend, or if the backend makes no request: `*error` then says why,
+  // and the caller destroys this object.
+  bool Start(const guest::CobaltFetchRequest& request, std::string* error);
 
   // read() of fetch.widl.
   int32_t Read(base::span<uint8_t> data);

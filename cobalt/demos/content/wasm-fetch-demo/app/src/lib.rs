@@ -39,7 +39,9 @@ use cobalt_wasm::fetch::{
     CobaltFetchPriority, CobaltFetchReadableCallback, CobaltFetchReferrerPolicy,
     CobaltFetchRequest, CobaltFetchResponseCallback, COBALT_FETCH_READ_END,
 };
-use cobalt_wasm::runtime::CobaltRuntimeHandle;
+use cobalt_wasm::runtime::{
+    CobaltRuntimeErrorMessage, CobaltRuntimeHandle, COBALT_RUNTIME_ERROR_MESSAGE_SIZE,
+};
 use cobalt_wasm::system::{cobalt_system_set_timer, CobaltSystemTimerCallback};
 
 #[link(wasm_import_module = "demo")]
@@ -247,10 +249,21 @@ fn start(ask: Ask) {
         priority: ask.priority,
         referrer_policy: ask.referrer_policy,
     };
-    let handle =
-        cobalt_fetch_start(&request, &response_callback, &readable_callback, &error_callback);
+    let mut error_message: CobaltRuntimeErrorMessage =
+        [0; COBALT_RUNTIME_ERROR_MESSAGE_SIZE as usize];
+    let handle = cobalt_fetch_start(
+        &request,
+        &response_callback,
+        &readable_callback,
+        &error_callback,
+        &mut error_message,
+    );
     if handle == 0 {
-        // The host has refused the request: no callback ever runs.
+        // The host has refused the request, and says why: the text ends with
+        // a 0 byte. No callback ever runs.
+        let size = error_message.iter().position(|byte| *byte == 0).unwrap_or(0);
+        let text = String::from_utf8_lossy(&error_message[..size]);
+        log(&format!("start() gave no request: {text}"));
         finish_case(Outcome::default());
         return;
     }

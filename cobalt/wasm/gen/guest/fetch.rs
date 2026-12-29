@@ -26,7 +26,7 @@
 // if its `request` is not the handle of a request. Its result is then 0.
 
 use crate::fetch_glue;
-use crate::runtime::CobaltRuntimeHandle;
+use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 
 // The method of a request. As `method` of fetch().
 #[repr(transparent)]
@@ -212,19 +212,30 @@ impl CobaltFetchErrorCallback {
 // and none of them runs before start() has returned. The result is 0 if the
 // platform has no network for the app, if `url` or a header is not what it
 // has to be, if a GET or a HEAD has a body, or if the instance has too many
-// resources.
+// resources: `error_message` then says why.
+//
+// `error_message` receives the reason when start() returns 0 (see
+// ErrorMessage). start() does not write it otherwise.
 // MODULE_IMPORT Handle start(Request request,
 //                            ResponseCallback response_callback,
 //                            ReadableCallback readable_callback,
-//                            ErrorCallback error_callback);
+//                            ErrorCallback error_callback,
+//                            ErrorMessage* error_message);
 #[inline]
 pub fn cobalt_fetch_start(
     request: &CobaltFetchRequest<'_>,
     response_callback: &CobaltFetchResponseCallback,
     readable_callback: &CobaltFetchReadableCallback,
     error_callback: &CobaltFetchErrorCallback,
+    error_message: &mut CobaltRuntimeErrorMessage,
 ) -> CobaltRuntimeHandle {
-    fetch_glue::cobalt_fetch_start(request, response_callback, readable_callback, error_callback)
+    fetch_glue::cobalt_fetch_start(
+        request,
+        response_callback,
+        readable_callback,
+        error_callback,
+        error_message,
+    )
 }
 
 // Copies bytes of the body that have come into `data`, from its start. The

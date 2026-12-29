@@ -21,10 +21,13 @@
 #include <stdint.h>
 
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/strings/stringprintf.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/host/common/error_message.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "cobalt/wasm/host/network/fetch.h"
 #include "cobalt/wasm/host/network/fetch_backend.h"
@@ -33,14 +36,35 @@ namespace cobalt::wasm {
 
 namespace {
 
-// Whether the enums of `request` have values that fetch.widl declares. The
-// glue does not look inside a struct that has strings (R16.35), so the host
-// code checks the enums of one before it relies on them (R16.12): a backend
-// gets a request that it can take as it is.
-bool HasDeclaredEnums(const guest::CobaltFetchRequest& request) {
-  return IsValid(request.method) && IsValid(request.credentials) &&
-         IsValid(request.cache) && IsValid(request.priority) &&
-         IsValid(request.referrer_policy);
+// Checks that the enums of `request` have values that fetch.widl declares.
+// Returns false if one does not, and sets `*error` to name the first such
+// enum. The glue does not look inside a struct that has strings (R16.35), so
+// the host code checks the enums of one before it relies on them (R16.12): a
+// backend gets a request that it can take as it is.
+bool ValidateEnums(const guest::CobaltFetchRequest& request,
+                   std::string* error) {
+  const char* name = nullptr;
+  uint32_t value = 0;
+  if (!IsValid(request.method)) {
+    name = "method";
+    value = static_cast<uint32_t>(request.method);
+  } else if (!IsValid(request.credentials)) {
+    name = "credentials";
+    value = static_cast<uint32_t>(request.credentials);
+  } else if (!IsValid(request.cache)) {
+    name = "cache";
+    value = static_cast<uint32_t>(request.cache);
+  } else if (!IsValid(request.priority)) {
+    name = "priority";
+    value = static_cast<uint32_t>(request.priority);
+  } else if (!IsValid(request.referrer_policy)) {
+    name = "referrer_policy";
+    value = static_cast<uint32_t>(request.referrer_policy);
+  } else {
+    return true;
+  }
+  *error = base::StringPrintf("Invalid %s: %u", name, value);
+  return false;
 }
 
 // Whether a request of `method` can have a body: a GET and a HEAD have none.
@@ -57,7 +81,8 @@ Fetch* GetFetch(const WasmEnvPtr& env, CobaltRuntimeHandle request) {
 }  // namespace
 
 // The env owns the request. 0 if the request is not one that fetch.widl
-// allows, if the instance has no network, or if the backend makes no request.
+// allows, if the instance has no network, or if the backend makes no request:
+// `error_message` then gets why.
 // If the env can't take another resource, that is a fault: the request is
 // destroyed, which ends it, and the result is 0.
 CobaltRuntimeHandle cobalt_fetch_start(
@@ -65,13 +90,17 @@ CobaltRuntimeHandle cobalt_fetch_start(
     const guest::CobaltFetchRequest& request,
     CobaltFetchResponseCallback response_callback,
     CobaltFetchReadableCallback readable_callback,
-    CobaltFetchErrorCallback error_callback) {
-  if (!HasDeclaredEnums(request)) {
+    CobaltFetchErrorCallback error_callback,
+    CobaltRuntimeErrorMessage* error_message) {
+  std::string error;
+  if (!ValidateEnums(request, &error)) {
+    WriteErrorMessage(error, error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // Reject GET/HEAD with a non-empty body (count is checked directly so the
   // backend remains the sole caller of request.body.get()).
   if (!CanHaveBody(request.method) && request.body.count != 0) {
+    WriteErrorMessage("GET/HEAD request has a body", error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   auto fetch = std::make_unique<Fetch>(env, std::move(response_callback),
@@ -79,13 +108,15 @@ CobaltRuntimeHandle cobalt_fetch_start(
                                        std::move(error_callback));
   // The backend reads the strings and the arrays of the request, in the
   // guest's memory (fetch_backend.h).
-  if (!fetch->Start(request)) {
+  if (!fetch->Start(request, &error)) {
+    WriteErrorMessage(error, error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // If one of them is not inside the guest's memory, that read has reported
   // a fault: the instance is dead, and `env` is null. A backend makes no
   // request then. If one has, destroying `fetch` here ends it.
   if (!env) {
+    WriteErrorMessage("Wasm instance faulted", error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   return env->AddResource(std::move(fetch));

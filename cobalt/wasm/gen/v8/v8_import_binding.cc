@@ -228,18 +228,20 @@ void cobalt_drm_destroy_system(v8::Local<v8::Object> receiver_,
   raw::cobalt_drm_destroy_system(*env_, drm_system);
 }
 
-// cobalt_fetch.start: [i32 i32 i32 i32] -> [i32]
+// cobalt_fetch.start: [i32 i32 i32 i32 i32] -> [i32]
 uint32_t cobalt_fetch_start(v8::Local<v8::Object> receiver_,
                             uint32_t request,
                             uint32_t response_callback,
                             uint32_t readable_callback,
-                            uint32_t error_callback) {
+                            uint32_t error_callback,
+                            uint32_t error_message) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
   return raw::cobalt_fetch_start(*env_, request, response_callback,
-                                 readable_callback, error_callback);
+                                 readable_callback, error_callback,
+                                 error_message);
 }
 
 // cobalt_fetch.read: [i32 i32 i32] -> [i32]
@@ -904,17 +906,19 @@ void cobalt_drm_destroy_system(
   raw::cobalt_drm_destroy_system(*env_, drm_system);
 }
 
-// cobalt_fetch.start: [i32 i32 i32 i32] -> [i32]
+// cobalt_fetch.start: [i32 i32 i32 i32 i32] -> [i32]
 void cobalt_fetch_start(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
   uint32_t request;
   uint32_t response_callback;
   uint32_t readable_callback;
   uint32_t error_callback;
+  uint32_t error_message;
   if (!ArgFromV8(context_, info_[0], &request) ||
       !ArgFromV8(context_, info_[1], &response_callback) ||
       !ArgFromV8(context_, info_[2], &readable_callback) ||
-      !ArgFromV8(context_, info_[3], &error_callback)) {
+      !ArgFromV8(context_, info_[3], &error_callback) ||
+      !ArgFromV8(context_, info_[4], &error_message)) {
     return;  // The conversion has thrown.
   }
   // After the conversions: they can run a script, which can shut the
@@ -925,7 +929,8 @@ void cobalt_fetch_start(const v8::FunctionCallbackInfo<v8::Value>& info_) {
     return;
   }
   SetResult(info_, raw::cobalt_fetch_start(*env_, request, response_callback,
-                                           readable_callback, error_callback));
+                                           readable_callback, error_callback,
+                                           error_message));
 }
 
 // cobalt_fetch.read: [i32 i32 i32] -> [i32]

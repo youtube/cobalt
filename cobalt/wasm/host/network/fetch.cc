@@ -44,17 +44,19 @@ Fetch::~Fetch() {
   request_.reset();
 }
 
-bool Fetch::Start(const guest::CobaltFetchRequest& request) {
+bool Fetch::Start(const guest::CobaltFetchRequest& request,
+                  std::string* error) {
   DCHECK(!request_);
   // The env is not null: the import has read no string or array of the
   // guest yet.
   FetchBackend* backend = env_->fetch_backend();
   if (!backend) {
-    return false;  // The instance has no network.
+    *error = "Network unavailable";
+    return false;
   }
   // The backend can call OnResponse(), OnReadable() or OnError() in here:
   // they post, and run nothing of the guest.
-  request_ = backend->Start(request, this);
+  request_ = backend->Start(request, this, error);
   return !!request_;
 }
 

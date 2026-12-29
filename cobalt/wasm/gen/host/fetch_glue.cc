@@ -170,15 +170,19 @@ namespace raw {
 // MODULE_IMPORT Handle start(Request request,
 //                            ResponseCallback response_callback,
 //                            ReadableCallback readable_callback,
-//                            ErrorCallback error_callback);
+//                            ErrorCallback error_callback,
+//                            ErrorMessage* error_message);
 uint32_t cobalt_fetch_start(WasmEnv& env,
                             uint32_t request,
                             uint32_t response_callback,
                             uint32_t readable_callback,
-                            uint32_t error_callback) {
+                            uint32_t error_callback,
+                            uint32_t error_message) {
   DCHECK(env.BeginImport());
   const guest::CobaltFetchRequest* request_ =
       env.GuestValue<const guest::CobaltFetchRequest>(request);
+  CobaltRuntimeErrorMessage* error_message_ =
+      env.GuestValue<CobaltRuntimeErrorMessage>(error_message);
   if (env.is_dead()) {
     return 0;
   }
@@ -189,7 +193,8 @@ uint32_t cobalt_fetch_start(WasmEnv& env,
       base::BindRepeating(&RunCobaltFetchReadableCallback, env.GetWeakPtr(),
                           readable_callback),
       base::BindRepeating(&RunCobaltFetchErrorCallback, env.GetWeakPtr(),
-                          error_callback));
+                          error_callback),
+      error_message_);
   DCHECK(env.EndImport());
   return result_;
 }

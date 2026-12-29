@@ -32,7 +32,8 @@ uint32_t cobalt_fetch_start(WasmEnv& env,
                             uint32_t request,
                             uint32_t response_callback,
                             uint32_t readable_callback,
-                            uint32_t error_callback);
+                            uint32_t error_callback,
+                            uint32_t error_message);
 uint32_t cobalt_fetch_read(WasmEnv& env,
                            uint32_t request,
                            uint32_t data,

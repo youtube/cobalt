@@ -286,17 +286,22 @@ using CobaltFetchErrorCallback = base::RepeatingCallback<void(int32_t error)>;
 // and none of them runs before start() has returned. The result is 0 if the
 // platform has no network for the app, if `url` or a header is not what it
 // has to be, if a GET or a HEAD has a body, or if the instance has too many
-// resources.
+// resources: `error_message` then says why.
+//
+// `error_message` receives the reason when start() returns 0 (see
+// ErrorMessage). start() does not write it otherwise.
 // MODULE_IMPORT Handle start(Request request,
 //                            ResponseCallback response_callback,
 //                            ReadableCallback readable_callback,
-//                            ErrorCallback error_callback);
+//                            ErrorCallback error_callback,
+//                            ErrorMessage* error_message);
 CobaltRuntimeHandle cobalt_fetch_start(
     const WasmEnvPtr& env,
     const guest::CobaltFetchRequest& request,
     CobaltFetchResponseCallback response_callback,
     CobaltFetchReadableCallback readable_callback,
-    CobaltFetchErrorCallback error_callback);
+    CobaltFetchErrorCallback error_callback,
+    CobaltRuntimeErrorMessage* error_message);
 
 // Copies bytes of the body that have come into `data`, from its start. The
 // result is how many: at most the count of `data`. It is 0 if no byte has

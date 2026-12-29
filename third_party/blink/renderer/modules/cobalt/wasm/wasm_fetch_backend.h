@@ -45,7 +45,8 @@ class MODULES_EXPORT WasmFetchBackend final
   // cobalt::wasm::FetchBackend:
   std::unique_ptr<Request> Start(
       const cobalt::wasm::guest::CobaltFetchRequest& request,
-      Client* client) override;
+      Client* client,
+      std::string* error) override;
 
  private:
   // Null once the context is collected: the env is destroyed before that.

@@ -28,6 +28,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/strcat.h"
 #include "base/task/single_thread_task_runner.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "net/base/net_errors.h"
@@ -169,9 +170,16 @@ network::mojom::ReferrerPolicy ToReferrerPolicy(
 // fault has ended the instance, which the caller looks for.
 bool ToResourceRequest(const cobalt::wasm::guest::CobaltFetchRequest& request,
                        const ExecutionContext& context,
-                       ResourceRequest* out) {
-  const KURL url(String::FromUTF8(request.url.get()));
-  if (!url.IsValid() || !url.ProtocolIsInHTTPFamily()) {
+                       ResourceRequest* out,
+                       std::string* error) {
+  const std::string_view url_text = request.url.get();
+  const KURL url(String::FromUTF8(url_text));
+  if (!url.IsValid()) {
+    *error = base::StrCat({"Invalid URL: ", url_text});
+    return false;
+  }
+  if (!url.ProtocolIsInHTTPFamily()) {
+    *error = base::StrCat({"URL is not http(s): ", url_text});
     return false;
   }
   out->SetUrl(url);
@@ -202,12 +210,17 @@ bool ToResourceRequest(const cobalt::wasm::guest::CobaltFetchRequest& request,
                                  : String::FromUTF8(raw_value_bytes);
     // A null string: the bytes are not UTF-8, or the name is empty.
     if (name.IsNull() || raw_value.IsNull()) {
+      *error = "Invalid header";
       return false;
     }
     // As Headers of script takes a value: without the white space around it.
     const String value = FetchUtils::NormalizeHeaderValue(raw_value);
-    if (!IsValidHTTPToken(name) || !IsValidHTTPHeaderValue(value) ||
-        cors::IsForbiddenRequestHeader(name, value)) {
+    if (!IsValidHTTPToken(name) || !IsValidHTTPHeaderValue(value)) {
+      *error = base::StrCat({"Invalid header: ", name.Utf8()});
+      return false;
+    }
+    if (cors::IsForbiddenRequestHeader(name, value)) {
+      *error = base::StrCat({"Forbidden header: ", name.Utf8()});
       return false;
     }
     out->AddHttpHeaderField(AtomicString(name), AtomicString(value));
@@ -532,19 +545,22 @@ WasmFetchBackend::~WasmFetchBackend() = default;
 
 std::unique_ptr<cobalt::wasm::FetchBackend::Request> WasmFetchBackend::Start(
     const cobalt::wasm::guest::CobaltFetchRequest& request,
-    Client* client) {
+    Client* client,
+    std::string* error) {
   ExecutionContext* context = context_.Get();
   if (!context || context->IsContextDestroyed()) {
+    *error = "Context destroyed";
     return nullptr;
   }
   ResourceRequest resource_request;
-  if (!ToResourceRequest(request, *context, &resource_request)) {
+  if (!ToResourceRequest(request, *context, &resource_request, error)) {
     return nullptr;
   }
   // What the guest gave is read by now. If a string or an array is not
   // inside the guest's memory, that read has reported a fault: the instance
   // is dead, and no request is made of what was read in part.
   if (!cobalt::wasm::WasmEnv::Current()) {
+    *error = "Wasm instance faulted";
     return nullptr;
   }
   auto* loader = MakeGarbageCollected<WasmFetchLoader>(

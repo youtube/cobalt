@@ -24,7 +24,7 @@ use crate::fetch::{
 };
 use crate::fetch_raw;
 use crate::payload::Payload;
-use crate::runtime::CobaltRuntimeHandle;
+use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 use crate::runtime_glue;
 
 // ---- Callback types ----
@@ -87,21 +87,24 @@ impl Drop for CobaltFetchErrorCallback {
 // MODULE_IMPORT Handle start(Request request,
 //                            ResponseCallback response_callback,
 //                            ReadableCallback readable_callback,
-//                            ErrorCallback error_callback);
+//                            ErrorCallback error_callback,
+//                            ErrorMessage* error_message);
 #[inline]
 pub(crate) fn cobalt_fetch_start(
     request: &CobaltFetchRequest<'_>,
     response_callback: &CobaltFetchResponseCallback,
     readable_callback: &CobaltFetchReadableCallback,
     error_callback: &CobaltFetchErrorCallback,
+    error_message: &mut CobaltRuntimeErrorMessage,
 ) -> CobaltRuntimeHandle {
-    // SAFETY: the addresses are valid for the call (R12.4, R12.5).
+    // SAFETY: the addresses are valid for the call (R12.4, R12.5, R12.6).
     unsafe {
         fetch_raw::cobalt_fetch_start(
             request as *const CobaltFetchRequest<'_> as u32,
             response_callback.id,
             readable_callback.id,
             error_callback.id,
+            error_message as *mut CobaltRuntimeErrorMessage as u32,
         )
     }
 }

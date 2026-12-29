@@ -64,6 +64,7 @@ unsafe extern "C" {
         response_callback: u32,
         readable_callback: u32,
         error_callback: u32,
+        error_message: u32,
     ) -> u32;
     #[link_name = "read"]
     pub(crate) fn cobalt_fetch_read(request: u32, data: u32, data_count: u32) -> u32;

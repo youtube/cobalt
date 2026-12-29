@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <string>
 
 #include "base/containers/span.h"
 #include "cobalt/wasm/gen/host/fetch_host.h"
@@ -120,9 +121,13 @@ class FetchBackend {
   //
   // The result is null also if the request can't be made: its URL or a
   // header is not what it has to be.
+  //
+  // When the result is null, the backend sets `*error` to why, for start()
+  // of fetch.widl to give the guest. `error` is not null.
   virtual std::unique_ptr<Request> Start(
       const guest::CobaltFetchRequest& request,
-      Client* client) = 0;
+      Client* client,
+      std::string* error) = 0;
 
  protected:
   FetchBackend() = default;
