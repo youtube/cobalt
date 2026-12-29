@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/compiler_specific.h"
 #include "base/logging.h"
 #include "base/memory/singleton.h"
 #include "base/notreached.h"
@@ -43,6 +44,9 @@ Configuration::Configuration() {
   DCHECK_GE(configuration_api_->version, 1u) << "Unexpected extension version.";
 }
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 Configuration::UserOnExitStrategy Configuration::CobaltUserOnExitStrategy() {
   constexpr char kStop[] = "stop";
   constexpr char kSuspend[] = "suspend";
@@ -67,8 +71,11 @@ Configuration::UserOnExitStrategy Configuration::CobaltUserOnExitStrategy() {
   return Configuration::UserOnExitStrategy::kClose;
 }
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 int Configuration::CobaltLocalTypefaceCacheSizeInBytes() {
-  if (configuration_api_) {
+  if (configuration_api_ && configuration_api_->CobaltSkiaCacheSizeInBytes) {
     return configuration_api_->CobaltSkiaCacheSizeInBytes();
   }
   return 1024 * 1024 * 16;
