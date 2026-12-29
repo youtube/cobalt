@@ -406,10 +406,16 @@ TEST_F(GrShaderCacheDeferredWritesTest,
 
   cache_->PopulateCache(EncodedKey(*key_unread_1), kShader);
   cache_->PopulateCache(EncodedKey(*key_read), kShader);
-  cache_->PopulateCache(EncodedKey(*key_unread_2), kShader);
   {
     GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
     EXPECT_NE(cache_->load(*key_read), nullptr);
+  }
+  // Populate after load(*key_read) because load() promotes |key_read| to MRU,
+  // keeping LRU-to-MRU order [unread_1, read, unread_2, stored] so the purge
+  // loop exercises skipping an unread entry after an erase.
+  cache_->PopulateCache(EncodedKey(*key_unread_2), kShader);
+  {
+    GrShaderCache::ScopedCacheUse cache_use(&cache_.value(), kClientId);
     cache_->store(*key_stored, *shader);
   }
   EXPECT_EQ(cache_->num_cache_entries(), 4u);
@@ -555,6 +561,28 @@ TEST_F(GrShaderCacheDeferredWritesTest,
   EXPECT_EQ(num_disk_writes_, 1u);
   EXPECT_EQ(disk_cache_.count(EncodedKey(*key_stored)), 1u);
   EXPECT_EQ(cache_hits_, std::vector<std::string>{EncodedKey(*key_read)});
+  EXPECT_EQ(cache_->num_cache_entries(), 0u);
+  EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
+}
+
+// User journey: When an experiment disables the startup preload entry cap
+// (max_preload_entries <= 0), foreground CRITICAL memory pressure must not pin
+// an unbounded preloaded shader set and instead evicts unread preloaded entries
+// down to 0 bytes.
+TEST_F(GrShaderCacheDeferredWritesTest,
+       EvictsUnreadPreloadedEntriesWhenPreloadCapDisabled) {
+  feature_list_.InitAndEnableFeatureWithParameters(
+      ::features::kCobaltGpuShaderDiskCache,
+      {{::features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.name, "0"}});
+  cache_.emplace(kCacheLimit, this);
+
+  auto key_unread = SkData::MakeWithCString("unread_uncapped");
+  cache_->PopulateCache(EncodedKey(*key_unread), kShader);
+  EXPECT_EQ(cache_->num_cache_entries(), 1u);
+
+  cache_->PurgeMemory(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*is_backgrounded=*/false);
   EXPECT_EQ(cache_->num_cache_entries(), 0u);
   EXPECT_EQ(cache_->curr_size_bytes_for_testing(), 0u);
 }
