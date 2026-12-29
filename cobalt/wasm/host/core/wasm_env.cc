@@ -23,9 +23,31 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/notreached.h"
 #include "base/strings/stringprintf.h"
 
 namespace cobalt::wasm {
+
+namespace {
+
+// The name of a resource type in a fault message.
+const char* ResourceTypeName(WasmResourceType type) {
+  switch (type) {
+    case WasmResourceType::kUnknown:
+      return "unknown";
+    case WasmResourceType::kSystemTimer:
+      return "timer";
+    case WasmResourceType::kDrmSystem:
+      return "drm_system";
+    case WasmResourceType::kBufferStore:
+      return "buffer_store";
+    case WasmResourceType::kPlayer:
+      return "player";
+  }
+  NOTREACHED();
+}
+
+}  // namespace
 
 // static
 constinit thread_local WasmEnv* WasmEnv::current_ = nullptr;
@@ -162,9 +184,9 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
     // The resource stays in its slot: Shutdown() destroys it after the
     // resources that use it have let go of it.
     Fault(base::StringPrintf(
-        "the guest removed the resource %u of type %d while %u resources "
-        "depend on it",
-        handle, static_cast<int>(type), slot.dependent_count));
+        "the guest removed the resource %u (%s) while %u resources depend on "
+        "it",
+        handle, ResourceTypeName(type), slot.dependent_count));
     return;
   }
   // Release the slot before `resource` is destroyed so its destructor sees the
