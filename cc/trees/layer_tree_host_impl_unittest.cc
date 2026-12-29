@@ -315,6 +315,9 @@ class LayerTreeHostImplTestBase : public testing::Test,
   void SetHasActiveThreadedScroll(bool is_scrolling) override {}
   void SetWaitingForScrollEvent(bool waiting_for_scroll_event) override {}
   size_t CommitDurationSampleCountForTesting() const override { return 0; }
+#if BUILDFLAG(IS_COBALT)
+  bool IsCommitPending() const override { return false; }
+#endif
   void NotifyTransitionRequestFinished(
       uint32_t sequence_id,
       const viz::ViewTransitionElementResourceRects&) override {}

@@ -11,6 +11,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/types/expected.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_host.h"
 #include "cc/layers/tile_display_layer_impl.h"
 #include "cc/trees/layer_tree_frame_sink.h"
@@ -101,6 +102,9 @@ class LayerContextImpl : public cc::LayerTreeHostImplClient,
   void SetWaitingForScrollEvent(bool waiting_for_scroll_event) override;
   void ReturnResource(ReturnedResource returned_resource) override;
   size_t CommitDurationSampleCountForTesting() const override;
+#if BUILDFLAG(IS_COBALT)
+  bool IsCommitPending() const override;
+#endif
   void DidObserveFirstScrollDelay(
       int source_frame_number,
       base::TimeDelta first_scroll_delay,
