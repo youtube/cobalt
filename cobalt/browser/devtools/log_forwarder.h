@@ -33,8 +33,9 @@ namespace cobalt {
 // Copies the lines that native code logs with LOG() on any thread, and passes
 // them in order and in batches to a sink. The platform still gets every line.
 //
-// Lines are only captured between Start() and Stop(), which must be called on
-// the same sequence. The sink runs on that sequence too.
+// Lines are only captured between Start() and Stop(). They wait in a queue
+// until there is a sink. Start() can be called before threads exist, but all
+// calls must be made on the same thread. The sink runs on that thread too.
 class LogForwarder {
  public:
   struct Entry {
@@ -45,11 +46,10 @@ class LogForwarder {
     std::string text;
   };
 
-  // |dropped| is the number of lines that were lost before |entries|, because
-  // more than kMaxQueuedEntries were logged before the sink could run.
-  using Sink =
-      base::RepeatingCallback<void(std::vector<Entry> entries, size_t dropped)>;
+  using Sink = base::RepeatingCallback<void(std::vector<Entry> entries)>;
 
+  // When more lines than this are waiting, the oldest are replaced by an entry
+  // that says how many were dropped.
   static constexpr size_t kMaxQueuedEntries = 2048;
   static constexpr size_t kMaxTextBytes = 4 * 1024;
 
@@ -58,7 +58,8 @@ class LogForwarder {
   LogForwarder(const LogForwarder&) = delete;
   LogForwarder& operator=(const LogForwarder&) = delete;
 
-  void Start(Sink sink);
+  void Start();
+  void SetSink(Sink sink);
   void Stop();
 
  private:
@@ -75,9 +76,9 @@ class LogForwarder {
 
   void Enqueue(Entry entry);
   void Flush();
-  void Deliver(std::vector<Entry> entries, size_t dropped);
+  void Deliver(std::vector<Entry> entries);
 
-  // Only used on the sequence that called Start().
+  // Only used on the thread that called SetSink().
   Sink sink_;
 
   base::Lock lock_;

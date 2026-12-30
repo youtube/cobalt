@@ -21,6 +21,8 @@
 #include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
@@ -45,15 +47,7 @@ LogForwarder& LogForwarder::GetInstance() {
 
 LogForwarder::LogForwarder() = default;
 
-void LogForwarder::Start(Sink sink) {
-  sink_ = std::move(sink);
-  {
-    base::AutoReset<bool> in_forwarder(&t_in_forwarder, true);
-    base::AutoLock lock(lock_);
-    flush_pending_ = false;
-    flush_runner_ = base::ThreadPool::CreateSequencedTaskRunner({});
-    sink_runner_ = base::SequencedTaskRunner::GetCurrentDefault();
-  }
+void LogForwarder::Start() {
   // Only one handler can be installed. The GPU service has one too, but not
   // when it runs in the browser process, as it does in Cobalt.
   CHECK(!logging::GetLogMessageHandler() ||
@@ -61,14 +55,26 @@ void LogForwarder::Start(Sink sink) {
   logging::SetLogMessageHandler(&LogForwarder::OnLogMessage);
 }
 
+void LogForwarder::SetSink(Sink sink) {
+  sink_ = std::move(sink);
+  {
+    base::AutoReset<bool> in_forwarder(&t_in_forwarder, true);
+    base::AutoLock lock(lock_);
+    flush_runner_ = base::ThreadPool::CreateSequencedTaskRunner({});
+    sink_runner_ = base::SequencedTaskRunner::GetCurrentDefault();
+  }
+  Flush();
+}
+
 void LogForwarder::Stop() {
-  if (!sink_) {
+  if (logging::GetLogMessageHandler() != &LogForwarder::OnLogMessage) {
     return;
   }
   logging::SetLogMessageHandler(nullptr);
   sink_.Reset();
   base::AutoReset<bool> in_forwarder(&t_in_forwarder, true);
   base::AutoLock lock(lock_);
+  flush_runner_.reset();
   queue_.clear();
   dropped_ = 0;
 }
@@ -108,7 +114,7 @@ void LogForwarder::Enqueue(Entry entry) {
     ++dropped_;
   }
   queue_.push_back(std::move(entry));
-  if (flush_pending_) {
+  if (flush_pending_ || !flush_runner_) {
     return;
   }
   flush_pending_ = true;
@@ -133,17 +139,23 @@ void LogForwarder::Flush() {
   }
   std::vector<Entry> entries(std::make_move_iterator(queue.begin()),
                              std::make_move_iterator(queue.end()));
+  if (dropped) {
+    entries.insert(
+        entries.begin(),
+        {logging::LOGGING_WARNING, std::string(), 0, entries.front().time,
+         base::StrCat({base::NumberToString(dropped), " log lines dropped"})});
+  }
   sink_runner->PostTask(
       FROM_HERE, base::BindOnce(&LogForwarder::Deliver, base::Unretained(this),
-                                std::move(entries), dropped));
+                                std::move(entries)));
 }
 
-void LogForwarder::Deliver(std::vector<Entry> entries, size_t dropped) {
+void LogForwarder::Deliver(std::vector<Entry> entries) {
   if (!sink_ || entries.empty()) {
     return;
   }
   base::AutoReset<bool> in_forwarder(&t_in_forwarder, true);
-  sink_.Run(std::move(entries), dropped);
+  sink_.Run(std::move(entries));
 }
 
 }  // namespace cobalt
