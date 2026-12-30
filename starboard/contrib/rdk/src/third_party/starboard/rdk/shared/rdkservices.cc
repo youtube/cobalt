@@ -1022,7 +1022,24 @@ struct DeviceInfoImpl {
     }
     device_info_.Teardown();
     bluetooth_.Teardown();
-    system_.Teardown();
+    {
+      std::lock_guard link_lock(system_link_mutex_);
+      bool was_subscribed = false;
+      {
+        std::lock_guard state_lock(friendly_name_state_mutex_);
+        was_subscribed = friendly_name_subscribed_;
+        friendly_name_subscribed_ = false;
+      }
+      if (was_subscribed) {
+        system_.Unsubscribe(kDefaultTimeoutMs, "onFriendlyNameChanged");
+      }
+      friendly_name_subscribe_failed_ = false;
+      system_.Teardown();
+      std::lock_guard state_lock(friendly_name_state_mutex_);
+      friendly_name_.reset();
+      friendly_name_unavailable_ = false;
+      friendly_name_last_fetch_.reset();
+    }
     needs_refresh_.store(true);
   }
 
@@ -1112,7 +1129,21 @@ private:
     Core::JSON::ArrayType<Core::JSON::String> SupportedAudioPorts;
   };
 
+  struct FriendlyNameChangedInfo : public Core::JSON::Container {
+    FriendlyNameChangedInfo() : Core::JSON::Container() {
+      Add(_T("friendlyName"), &FriendlyName);
+    }
+    FriendlyNameChangedInfo(const FriendlyNameChangedInfo& other)
+        : Core::JSON::Container(), FriendlyName(other.FriendlyName) {
+      Add(_T("friendlyName"), &FriendlyName);
+    }
+    FriendlyNameChangedInfo& operator=(const FriendlyNameChangedInfo&) = delete;
+
+    Core::JSON::String FriendlyName;
+  };
+
   void OnBluetoothStatusChanged(const StatusChangedData&);
+  void OnFriendlyNameChanged(const FriendlyNameChangedInfo& info);
   void Refresh();
   void ForceNeedsRefresh() {  needs_refresh_.store(true); }
   void InitAudioConfigurationForAudioPort(const std::string& port_name, SbMediaAudioConfiguration* out);
@@ -1125,14 +1156,31 @@ private:
             strcasestr(type.c_str(), "handsfree"));
   };
 
+  static constexpr auto kFriendlyNameCacheTTL = std::chrono::seconds(2);
+
   ServiceLink device_info_ { kDeviceInfoCallsign };
   ServiceLink bluetooth_ { kBluetoothCallsign };
-  ServiceLink system_{kSystemCallsign};
 
   std::atomic_bool did_subscribe_ { false };
   std::atomic_bool needs_refresh_ { true };
   std::atomic_bool has_bluetooth_audio_connected_ { false };
   std::mutex mutex_;
+
+  // Separate locks for org.rdk.System.1 friendlyName:
+  // - |system_link_mutex_| serializes ServiceLink RPC / Subscribe / Teardown
+  //   calls and is never acquired from Thunder event callbacks.
+  // - |friendly_name_state_mutex_| guards cached state and is never held
+  //   across Thunder calls.
+  std::mutex system_link_mutex_;
+  ServiceLink system_{kSystemCallsign};
+  bool friendly_name_subscribe_failed_ = false;
+
+  std::mutex friendly_name_state_mutex_;
+  std::optional<std::string> friendly_name_;
+  bool friendly_name_subscribed_ = false;
+  bool friendly_name_unavailable_ = false;
+  std::optional<std::chrono::steady_clock::time_point>
+      friendly_name_last_fetch_;
 
   std::vector<SbMediaAudioConfiguration> audio_configurations_;
   std::optional<std::string> brand_name_;
@@ -1423,7 +1471,76 @@ std::optional<std::string> DeviceInfoImpl::GetDeviceType() {
   return device_type_;
 }
 
+void DeviceInfoImpl::OnFriendlyNameChanged(
+    const FriendlyNameChangedInfo& info) {
+  if (!info.FriendlyName.IsSet()) {
+    return;
+  }
+  const std::string name = info.FriendlyName.Value();
+  {
+    std::lock_guard state_lock(friendly_name_state_mutex_);
+    friendly_name_ = name;
+  }
+  SB_DLOG(INFO) << "Device friendlyName changed: " << name;
+}
+
 std::optional<std::string> DeviceInfoImpl::GetFriendlyName() {
+  auto try_get_cached = [&](std::optional<std::string>* out) -> bool {
+    std::lock_guard state_lock(friendly_name_state_mutex_);
+    if (friendly_name_unavailable_) {
+      return true;
+    }
+    if (friendly_name_.has_value() &&
+        (friendly_name_subscribed_ ||
+         (friendly_name_last_fetch_.has_value() &&
+          std::chrono::steady_clock::now() - *friendly_name_last_fetch_ <
+              kFriendlyNameCacheTTL))) {
+      if (!friendly_name_->empty()) {
+        *out = *friendly_name_;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  std::optional<std::string> cached;
+  if (try_get_cached(&cached)) {
+    return cached;
+  }
+
+  std::lock_guard link_lock(system_link_mutex_);
+  if (try_get_cached(&cached)) {
+    return cached;
+  }
+
+  if (!friendly_name_subscribe_failed_) {
+    bool is_subscribed = false;
+    {
+      std::lock_guard state_lock(friendly_name_state_mutex_);
+      is_subscribed = friendly_name_subscribed_;
+    }
+    if (!is_subscribed) {
+      uint32_t sub_rc = system_.Subscribe<FriendlyNameChangedInfo>(
+          kDefaultTimeoutMs, "onFriendlyNameChanged",
+          &DeviceInfoImpl::OnFriendlyNameChanged, this);
+      if (Core::ERROR_NONE == sub_rc || Core::ERROR_DUPLICATE_KEY == sub_rc) {
+        std::lock_guard state_lock(friendly_name_state_mutex_);
+        friendly_name_subscribed_ = true;
+      } else {
+        SB_LOG(ERROR) << "Failed to subscribe to '" << kSystemCallsign
+                      << ".onFriendlyNameChanged' event, rc=" << sub_rc << " ( "
+                      << Core::ErrorToString(sub_rc) << " ).";
+        if (Core::ERROR_UNAVAILABLE == sub_rc ||
+            kPriviligedRequestErrorCode == sub_rc) {
+          std::lock_guard state_lock(friendly_name_state_mutex_);
+          friendly_name_unavailable_ = true;
+          return {};
+        }
+        friendly_name_subscribe_failed_ = true;
+      }
+    }
+  }
+
   struct FriendlyNameInfo : public Core::JSON::Container {
     FriendlyNameInfo() : Core::JSON::Container() {
       Add(_T("friendlyName"), &FriendlyName);
@@ -1437,14 +1554,25 @@ std::optional<std::string> DeviceInfoImpl::GetFriendlyName() {
     SB_LOG(ERROR) << "Failed to get '" << kSystemCallsign
                   << ".getFriendlyName', rc=" << rc << " ( "
                   << Core::ErrorToString(rc) << " ).";
+    if (Core::ERROR_UNAVAILABLE == rc || kPriviligedRequestErrorCode == rc) {
+      std::lock_guard state_lock(friendly_name_state_mutex_);
+      friendly_name_unavailable_ = true;
+    }
     return {};
   }
-  if (!info.Success.Value() || !info.FriendlyName.IsSet() ||
-      info.FriendlyName.Value().empty()) {
+  if (!info.Success.Value()) {
     return {};
   }
-  SB_LOG(INFO) << "Device friendlyName: " << info.FriendlyName.Value();
-  return info.FriendlyName.Value();
+
+  const std::string name =
+      info.FriendlyName.IsSet() ? info.FriendlyName.Value() : std::string();
+  {
+    std::lock_guard state_lock(friendly_name_state_mutex_);
+    friendly_name_ = name;
+    friendly_name_last_fetch_ = std::chrono::steady_clock::now();
+  }
+  SB_DLOG(INFO) << "Device friendlyName: " << name;
+  return name.empty() ? std::optional<std::string>() : name;
 }
 
 struct UserSettingsImpl {
