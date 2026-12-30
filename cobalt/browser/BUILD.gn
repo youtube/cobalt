@@ -191,6 +191,10 @@ source_set("browser") {
   if (!cobalt_is_release_build) {
     deps += [ ":proxy_server_support" ]
   }
+
+  if (is_starboard && !cobalt_is_release_build) {
+    deps += [ "//cobalt/browser/devtools" ]
+  }
 }
 
 if (!cobalt_is_release_build) {
