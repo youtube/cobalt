@@ -2867,7 +2867,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; and more callbacks in use at once than R17.39 allows. In a build that has debug assertions enabled, it also panics if the host calls a run function while a callback is running, which breaks R7.15. Another build does not check it. A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
+- **R17.43** The binding panics in these cases: a `take` that returns 0; more callbacks in use at once than R17.39 allows; and a call of a run function while a callback is running, which breaks R7.15. The binding checks the last case in every build, for a callback that is in use: for one that the guest has dropped, the call does nothing (R13.8). A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
 
 ---
 

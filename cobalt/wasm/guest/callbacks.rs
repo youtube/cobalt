@@ -63,15 +63,18 @@ struct Slots {
 struct Table {
     slots: UnsafeCell<Slots>,
     // Pointer to the currently executing callback, or null. Callbacks do not
-    // nest; if a callback unregisters itself while running, this is cleared so
-    // `run()` drops it once the call returns.
+    // nest: it is set for the whole call, so a nested `run()` panics.
     running: Cell<*mut ()>,
+    // True if the running callback unregistered itself: `run()` drops it once
+    // the call returns.
+    drop_running: Cell<bool>,
 }
 // SAFETY: Guest modules are single-threaded (no shared memory).
 unsafe impl Sync for Table {}
 static TABLE: Table = Table {
     slots: UnsafeCell::new(Slots { slots: Vec::new(), free: Vec::new() }),
     running: Cell::new(null_mut()),
+    drop_running: Cell::new(false),
 };
 
 impl Table {
@@ -132,6 +135,14 @@ impl Table {
     }
 }
 
+// Out of line, so that every signature of `run()` shares one copy of the
+// panic.
+#[cold]
+#[inline(never)]
+fn panic_nested_run() -> ! {
+    panic!("a callback runs inside another one");
+}
+
 /// Registry of active callbacks for a single signature.
 ///
 /// `A` is the tuple of Wasm parameters after the callback ID, and `R` is the
@@ -173,8 +184,8 @@ impl<A, R: Default> Registry<A, R> {
     pub fn unregister(&self, id: u32) {
         let Some(function) = TABLE.release(id, self.tag) else { return };
         if TABLE.running.get() == function {
-            // Defer drop until `run()` finishes.
-            TABLE.running.set(null_mut());
+            // Defer drop until `run()` finishes. `running` stays set.
+            TABLE.drop_running.set(true);
             return;
         }
         // SAFETY: `tag` matched, so `function` was created by this registry's
@@ -186,12 +197,18 @@ impl<A, R: Default> Registry<A, R> {
 
     /// Invokes callback `id` with `args`, or returns `R::default()` if `id` is
     /// not registered in this registry.
+    ///
+    /// # Panics
+    /// Panics if `id` is registered and a callback is already running.
     #[inline]
     pub fn run(&self, id: u32, args: A) -> R {
         let Some(function) = TABLE.find(id, self.tag) else { return R::default() };
-        // Host-to-guest calls must not nest; in release builds, nested calls
-        // would corrupt `running` and could free an active callback.
-        debug_assert!(TABLE.running.get().is_null(), "a callback runs inside another one");
+        // Host-to-guest calls must not nest: a nested call would corrupt
+        // `running` and could free an active callback, so it panics in every
+        // build.
+        if !TABLE.running.get().is_null() {
+            panic_nested_run();
+        }
         TABLE.running.set(function);
         let function = function as *mut Function<A, R>;
         // SAFETY: `tag` matched, so `function` is a valid `Function<A, R>` from
@@ -199,7 +216,8 @@ impl<A, R: Default> Registry<A, R> {
         // `unregister()` defers dropping the running callback. No table borrow
         // is held, so the callback may freely register or unregister callbacks.
         let result = unsafe { (*function)(args) };
-        if TABLE.running.replace(null_mut()).is_null() {
+        TABLE.running.set(null_mut());
+        if TABLE.drop_running.replace(false) {
             // Unregistered while running; finish dropping it now.
             // SAFETY: Same ownership guarantee as `unregister()`.
             drop(unsafe { Box::from_raw(function) });
