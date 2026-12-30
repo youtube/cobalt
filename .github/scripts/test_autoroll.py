@@ -74,6 +74,15 @@ Critical User Journeys (CUJs) Covered:
   subsequently labeled and cherry-picked into the base PR, autoroll re-evaluates
   the candidate, applies it cleanly to the base PR, and cleans up the obsolete
   local and remote conflict branches.
+- CUJ 18: Out-of-Order Conflict Preserves Existing and Concurrently Landed PRs
+  When a chronologically first or out-of-order labeled PR conflicts while newer
+  PRs (including one concurrently merged into target) are already on
+  target..HEAD, the main roll branch stays clean and all commits on
+  target..HEAD are preserved in PR links alongside newly rolled commits.
+- CUJ 19: Out-of-Order Max Commits and Commit Link Precedence
+  Counts all pre-existing commits on target..HEAD toward `--max-commits`,
+  preserves later commits on early break, and resolves links via the
+  subject-first cascade even with `log.showSignature=true`.
 
 Integration Test Guidelines:
 - All integration tests MUST verify the branch state after the SUT finishes:
@@ -437,13 +446,19 @@ class TestAutorollIntegration(unittest.TestCase):
     autoroll_content = self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip()
     self.assertEqual(autoroll_content, self.start_sha)
 
-  def assert_conflict_branch(self, base, branch, pr, sha):
+  def assert_conflict_branch(self,
+                             base,
+                             branch,
+                             pr,
+                             sha,
+                             *,
+                             filename='conflict.txt'):
     """Verifies conflict branch commit, conflict markers, and cursor."""
     self.assertTrue(
         self.get_branch_commit_titles(
             base, branch)[0].startswith(f'CONFLICTED Cherry pick PR #{pr}:'))
     self.assertIn('<<<<<<< HEAD',
-                  self.git('show', f'{branch}:conflict.txt').stdout)
+                  self.git('show', f'{branch}:{filename}').stdout)
     self.assertEqual(
         self.git('show', f'{branch}:.github/AUTOROLL').stdout.strip(), sha)
 
@@ -962,7 +977,7 @@ class TestAutorollIntegration(unittest.TestCase):
         '--existing-pr-sha', '', '--mode', 'label', '--prs-json', prs_json2
     ])
     self.assertEqual(exit_code, 0)
-    self.assertEqual(stdout.strip(), '- #101\n- #102')
+    self.assertEqual(stdout.strip(), '- #102\n- #101')
     self.assertTrue(os.path.exists('a.txt'))
     self.assertTrue(os.path.exists('b.txt'))
 
@@ -1274,6 +1289,146 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(cb, self.git('branch', '--list', cb).stdout)
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
+
+  def test_cuj18_out_of_order_conflict_preserves_branch_commits(self):
+    """CUJ 18: Out-of-order conflicts preserve existing & landed PR links."""
+    self.init_target_branch('27.lts')
+    self.git('checkout', '27.lts')
+    self.commit_file('base.txt', '27.lts edit\n', '27.lts edit')
+
+    self.git('checkout', 'main')
+    self.commit_file('base.txt', 'main edit\n', 'Conflict (#101)')
+    self.commit_file('b.txt', 'b\n', 'Clean follow-up (#102)')
+    sha3 = self.commit_file('c.txt', 'c\n', 'Later rolled (#103)')
+    sha4 = self.commit_file('d.txt', 'd\n', 'Concurrently landed (#104)')
+
+    self.git('checkout', '27.lts')
+    self.git('checkout', '-b', 'autoroll-main-to-27.lts')
+    self.commit_file(
+        'c.txt', 'c\n', f'Cherry pick PR #103: Later rolled\n\n'
+        f'Refer to original PR: #103\n\n(cherry picked from commit {sha3})')
+    self.commit_file(
+        'd.txt', 'd\n', f'Cherry pick PR #104: Concurrently landed\n\n'
+        f'Refer to original PR: #104\n\n(cherry picked from commit {sha4})')
+
+    # Concurrently land #104 on target branch after roll branch diverged
+    self.git('checkout', '27.lts')
+    self.commit_file(
+        'd.txt', 'd\n', f'Cherry pick PR #104: Concurrently landed\n\n'
+        f'Refer to original PR: #104\n\n(cherry picked from commit {sha4})')
+    self.git('checkout', 'autoroll-main-to-27.lts')
+    head_before = self.get_head_sha()
+
+    # Run 1: First candidate (#101) conflicts, 0 new commits land -> HEAD stays
+    # clean and existing/concurrently-landed PR links are preserved.
+    base_args = [
+        '--source-branch', 'main', '--target-branch', '27.lts',
+        '--autoroll-file', '.github/AUTOROLL', '--max-commits', '10',
+        '--existing-pr-sha', '', '--mode', 'label', '--prs-json'
+    ]
+    prs_json1 = self.create_prs_json({
+        101: ['cp-27.lts'],
+        103: ['cp-27.lts'],
+        104: ['cp-27.lts'],
+    })
+    exit_code, stdout, _ = self.run_autoroll(base_args + [prs_json1])
+    self.assertEqual(exit_code, 0)
+    self.assertEqual(stdout.strip(), '- #103\n- #104')
+    self.assert_working_tree_clean()
+    self.assertEqual(self.get_head_sha(), head_before)
+    self.assert_conflict_branch(
+        'autoroll-main-to-27.lts',
+        'autoroll-main-to-27.lts-conflict-101',
+        '101',
+        self.start_sha,
+        filename='base.txt')
+
+    # Run 2: Clean #102 also labeled -> appends alongside #103 and #104.
+    prs_json2 = self.create_prs_json({
+        101: ['cp-27.lts'],
+        102: ['cp-27.lts'],
+        103: ['cp-27.lts'],
+        104: ['cp-27.lts'],
+    })
+    exit_code, stdout, _ = self.run_autoroll(base_args + [prs_json2])
+    self.assertEqual(exit_code, 0)
+    self.assertEqual(stdout.strip(), '- #103\n- #104\n- #102')
+    self.assert_working_tree_clean()
+    self.assertTrue(os.path.exists('b.txt'))
+    titles = self.get_branch_commit_titles('27.lts')
+    self.assertEqual(len(titles), 3)
+    self.assertTrue(titles[0].startswith('Cherry pick PR #103:'))
+    self.assertTrue(titles[1].startswith('Cherry pick PR #104:'))
+    self.assertTrue(titles[2].startswith('Cherry pick PR #102:'))
+    self.assertEqual(
+        self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip(),
+        self.start_sha)
+
+  def test_cuj19_out_of_order_max_commits_and_link_precedence(self):
+    """CUJ 19: Out-of-order max_commits & 5-tier subject-first link cascade."""
+    self.init_target_branch('27.lts')
+    self.commit_file('a.txt', 'a\n', 'Older PR (#101)')
+    self.commit_file('b.txt', 'b\n', 'Skipped over limit (#102)')
+    sha3 = self.commit_file('c.txt', 'c\n', 'Later rolled (#103)')
+    direct_src_sha = self.commit_file(
+        'direct.txt', 'd\n',
+        'Direct commit\n\nRefer to original PR: #999\nCherry pick PR #888')
+
+    self.git('checkout', '27.lts')
+    self.git('checkout', '-b', 'autoroll-main-to-27.lts')
+    self.commit_file(
+        'direct.txt', 'd\n',
+        f'Cherry pick commit {direct_src_sha}: Direct commit\n\n'
+        f'Refer to original commit: {direct_src_sha}\n\n'
+        f'Refer to original PR: #999\nCherry pick PR #888\n\n'
+        f'(cherry picked from commit {direct_src_sha})')
+    self.commit_file('m1.txt', 'm1\n',
+                     'Manual fix (#205)\n\nRefer to original PR: #777')
+    self.commit_file(
+        'm2.txt', 'm2\n', 'Backport fix\n\nRefer to the original PR: '
+        'https://github.com/youtube/cobalt/pull/305')
+    old_sha = '1' * 40
+    outer_sha = '2' * 40
+    self.commit_file(
+        'm3.txt', 'm3\n', f'Squash cherry-pick\n\n'
+        f'(cherry picked from commit {old_sha})\n'
+        f'(cherry picked from commit {outer_sha})')
+    plain_sha = self.commit_file('m4.txt', 'm4\n', 'Local branch tweak')
+    self.commit_file(
+        'c.txt', 'c\n', f'Cherry pick PR #103: Later rolled\n\n'
+        f'Refer to original PR: #103\n\n(cherry picked from commit {sha3})')
+
+    self.git('config', 'log.showSignature', 'true')
+    prs_json = self.create_prs_json({
+        101: ['cp-27.lts'],
+        102: ['cp-27.lts'],
+        103: ['cp-27.lts'],
+    })
+    exit_code, stdout, stderr = self.run_autoroll([
+        '--source-branch', 'main', '--target-branch', '27.lts',
+        '--autoroll-file', '.github/AUTOROLL', '--max-commits', '7',
+        '--existing-pr-sha', '', '--mode', 'label', '--prs-json', prs_json
+    ])
+
+    self.assertEqual(exit_code, 0)
+    self.assertIn('Reached commit limit (7).', stderr)
+    self.assertEqual(
+        stdout.strip(), '\n'.join([
+            f'- {direct_src_sha}',
+            '- #205',
+            '- #305',
+            f'- {outer_sha}',
+            f'- {plain_sha}',
+            '- #103',
+            '- #101',
+        ]))
+    self.assert_working_tree_clean()
+    self.assertTrue(os.path.exists('a.txt'))
+    self.assertFalse(os.path.exists('b.txt'))
+    self.assertEqual(len(self.get_branch_commit_titles('27.lts')), 7)
+    self.assertEqual(
+        self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip(),
+        self.start_sha)
 
 
 if __name__ == '__main__':
