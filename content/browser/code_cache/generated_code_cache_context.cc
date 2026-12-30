@@ -3,8 +3,10 @@
 // found in the LICENSE file.
 #include "content/browser/code_cache/generated_code_cache_context.h"
 
+#include <algorithm>
 #include <memory>
 
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_macros.h"
@@ -12,6 +14,7 @@
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "content/browser/code_cache/generated_code_cache.h"
+#include "content/common/features.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/common/content_constants.h"
@@ -40,6 +43,19 @@ GeneratedCodeCacheContext::GetTaskRunner(
     return base::SequencedTaskRunner::GetCurrentDefault();
   return context->task_runner_;
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+int GeneratedCodeCacheContext::GetWasmCodeCacheBytes() {
+#if BUILDFLAG(IS_ANDROID)
+  if (base::FeatureList::IsEnabled(features::kCobaltWasmCodeCacheSize)) {
+    return std::clamp(features::kCobaltWasmCodeCacheSizeBytes.Get(),
+                      kGeneratedWasmCodeCacheBytes, 64 * 1024 * 1024);
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+  return kGeneratedWasmCodeCacheBytes;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 GeneratedCodeCacheContext::GeneratedCodeCacheContext() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -103,7 +119,7 @@ void GeneratedCodeCacheContext::InitializeOnThread(const base::FilePath& path,
       new GeneratedCodeCache(
           path.AppendASCII("wasm"),
 #if BUILDFLAG(IS_COBALT)
-          kGeneratedWasmCodeCacheBytes,
+          GetWasmCodeCacheBytes(),
 #else
           max_bytes,
 #endif

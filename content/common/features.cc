@@ -150,6 +150,19 @@ BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
 BASE_FEATURE(kCobaltSkipOversizedWasmCodeCacheEntries,
              "CobaltSkipOversizedWasmCodeCacheEntries",
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Sets the size of the cache for compiled Wasm code on Android, instead of
+// kGeneratedWasmCodeCacheBytes. The other platforms have a fixed budget for all
+// caches, see CobaltContentBrowserClient::ResolveCacheQuotas().
+BASE_FEATURE(kCobaltWasmCodeCacheSize,
+             "CobaltWasmCodeCacheSize",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltWasmCodeCacheSizeBytes,
+                   &kCobaltWasmCodeCacheSize,
+                   "CobaltWasmCodeCacheSize_bytes",
+                   4194304);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.

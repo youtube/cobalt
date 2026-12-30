@@ -23,6 +23,7 @@
 #include "base/time/time.h"
 #include "base/time/time_override.h"
 #include "build/build_config.h"
+#include "content/browser/code_cache/generated_code_cache_context.h"
 #include "content/common/features.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/common/content_client.h"
@@ -334,6 +335,31 @@ TEST_P(GeneratedCodeCacheOversizedWasmTest, DoesNotAffectJavaScript) {
   const std::string code(kOversized, 'a');
   Write(url, code);
   EXPECT_TRUE(Fetch(url) == code);
+}
+
+TEST(GeneratedCodeCacheContextTest, WasmCodeCacheSize) {
+  constexpr int kMiB = 1024 * 1024;
+  EXPECT_EQ(GeneratedCodeCacheContext::GetWasmCodeCacheBytes(), kMiB);
+
+  auto get_size = [](const std::string& bytes) {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltWasmCodeCacheSize,
+        {{features::kCobaltWasmCodeCacheSizeBytes.name, bytes}});
+    return GeneratedCodeCacheContext::GetWasmCodeCacheBytes();
+  };
+#if BUILDFLAG(IS_ANDROID)
+  {
+    base::test::ScopedFeatureList feature_list(
+        features::kCobaltWasmCodeCacheSize);
+    EXPECT_EQ(GeneratedCodeCacheContext::GetWasmCodeCacheBytes(), 4 * kMiB);
+  }
+  EXPECT_EQ(get_size("3145728"), 3 * kMiB);
+  EXPECT_EQ(get_size("0"), kMiB);
+  EXPECT_EQ(get_size("2147483647"), 64 * kMiB);
+#else
+  EXPECT_EQ(get_size("3145728"), kMiB);
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 INSTANTIATE_TEST_SUITE_P(All,

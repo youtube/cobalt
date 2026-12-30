@@ -9,6 +9,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
+#include "build/build_config.h"
 #include "content/common/content_export.h"
 #include "content/public/browser/browser_thread.h"
 
@@ -47,6 +48,11 @@ class CONTENT_EXPORT GeneratedCodeCacheContext
   void Initialize(const base::FilePath& path, int max_bytes);
 
   void Shutdown();
+
+#if BUILDFLAG(IS_COBALT)
+  // Returns the size of the cache for compiled Wasm code.
+  static int GetWasmCodeCacheBytes();
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Call on the code cache thread to get the code cache instances.
   GeneratedCodeCache* generated_js_code_cache() const;
