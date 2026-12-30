@@ -58,7 +58,7 @@
 #include "components/variations/android/variations_seed_bridge.h"
 #endif
 
-#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+#if BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 #include "cobalt/browser/devtools/cobalt_devtools_manager_delegate.h"
 #include "cobalt/shell/browser/shell_browser_context.h"
 #endif
@@ -199,15 +199,13 @@ void ShellContentBrowserTestClient::AppendExtraCommandLineSwitches(
                                  kForwardTestSwitches);
 }
 
+#if BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 std::unique_ptr<DevToolsManagerDelegate>
 ShellContentBrowserTestClient::CreateDevToolsManagerDelegate() {
-#if BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-  return nullptr;
-#else
   return std::make_unique<cobalt::CobaltDevToolsManagerDelegate>(
       browser_context());
-#endif
 }
+#endif
 
 void ShellContentBrowserTestClient::CreateFeatureListAndFieldTrials() {
   GetSharedState().local_state = CreateLocalState();

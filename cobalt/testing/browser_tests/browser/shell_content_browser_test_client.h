@@ -15,6 +15,7 @@
 #ifndef COBALT_TESTING_BROWSER_TESTS_BROWSER_SHELL_CONTENT_BROWSER_TEST_CLIENT_H_
 #define COBALT_TESTING_BROWSER_TESTS_BROWSER_SHELL_CONTENT_BROWSER_TEST_CLIENT_H_
 
+#include "build/build_config.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
 
 namespace content {
@@ -39,8 +40,10 @@ class ShellContentBrowserTestClient : public ShellContentBrowserClient {
   void AppendExtraCommandLineSwitches(base::CommandLine* command_line,
                                       int child_process_id) override;
   void CreateFeatureListAndFieldTrials() override;
+#if BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   std::unique_ptr<DevToolsManagerDelegate> CreateDevToolsManagerDelegate()
       override;
+#endif
 
  private:
   void SetUpFieldTrials();

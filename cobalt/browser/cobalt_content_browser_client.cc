@@ -144,8 +144,12 @@
 #endif  // !BUILDFLAG(IS_ANDROIDTV)
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-#include "cobalt/browser/devtools/cobalt_devtools_manager_delegate.h"
 #include "cobalt/browser/proxy_server_support.h"
+#endif
+
+#if BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+#include "cobalt/browser/devtools/cobalt_devtools_manager_delegate.h"
+#include "cobalt/browser/devtools/log_forwarder.h"
 #include "cobalt/shell/browser/shell_browser_context.h"
 #endif
 
@@ -609,6 +613,13 @@ CobaltContentBrowserClient::CobaltContentBrowserClient(
       base::BindRepeating(&CobaltContentBrowserClient::OnSbWindowDestroyed,
                           weak_factory_.GetWeakPtr()));
 #endif  // BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+  // DevTools starts later, but should also show the lines logged until then.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kEnableDevToolsNativeLogs)) {
+    LogForwarder::GetInstance().Start();
+  }
+#endif
 }
 
 // Modeled on upstream `ChromeContentBrowserClient::PostAfterStartupTask()`
@@ -837,8 +848,10 @@ std::unique_ptr<content::DevToolsManagerDelegate>
 CobaltContentBrowserClient::CreateDevToolsManagerDelegate() {
 #if BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   return nullptr;
-#else
+#elif BUILDFLAG(IS_STARBOARD)
   return std::make_unique<CobaltDevToolsManagerDelegate>(browser_context());
+#else
+  return content::ShellContentBrowserClient::CreateDevToolsManagerDelegate();
 #endif
 }
 

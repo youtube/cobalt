@@ -25,7 +25,6 @@
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "cobalt/browser/switches.h"
 #include "content/public/browser/devtools_agent_host.h"
@@ -67,12 +66,6 @@ std::vector<uint8_t> ToLogEntryAdded(const LogForwarder::Entry& entry) {
   std::vector<uint8_t> message;
   crdtp::json::ConvertJSONToCBOR(crdtp::SpanFrom(*json), &message);
   return message;
-}
-
-std::vector<uint8_t> DroppedNotice(size_t count) {
-  return ToLogEntryAdded(
-      {logging::LOGGING_WARNING, std::string(), 0, base::Time::Now(),
-       base::StrCat({base::NumberToString(count), " log lines dropped"})});
 }
 
 }  // namespace
@@ -122,11 +115,13 @@ void CobaltDevToolsManagerDelegate::HandleCommand(
   } else if (is_method("Log.disable")) {
     log_clients_.erase(channel);
   } else if (is_method("Log.clear")) {
-    ClearBacklog();
+    backlog_.clear();
   }
   std::move(callback).Run(message);
   if (is_new_client) {
-    ReplayBacklog(channel);
+    for (const auto& line : backlog_) {
+      channel->DispatchProtocolMessageToClient(line);
+    }
   }
 }
 
@@ -154,50 +149,28 @@ void CobaltDevToolsManagerDelegate::HandleSetNativeLogging(
 
 void CobaltDevToolsManagerDelegate::SetNativeLoggingEnabled(bool enabled) {
   if (enabled) {
-    LogForwarder::GetInstance().Start(
+    LogForwarder::GetInstance().Start();
+    LogForwarder::GetInstance().SetSink(
         base::BindRepeating(&CobaltDevToolsManagerDelegate::OnLogEntries,
                             weak_ptr_factory_.GetWeakPtr()));
   } else {
     LogForwarder::GetInstance().Stop();
-    ClearBacklog();
+    backlog_.clear();
   }
 }
 
 void CobaltDevToolsManagerDelegate::OnLogEntries(
-    std::vector<LogForwarder::Entry> entries,
-    size_t dropped) {
-  std::vector<std::vector<uint8_t>> messages;
-  if (dropped) {
-    messages.push_back(DroppedNotice(dropped));
-  }
+    std::vector<LogForwarder::Entry> entries) {
   for (const auto& entry : entries) {
-    messages.push_back(ToLogEntryAdded(entry));
-  }
-  for (auto& message : messages) {
+    std::vector<uint8_t> message = ToLogEntryAdded(entry);
     for (auto& client : log_clients_) {
       client->DispatchProtocolMessageToClient(message);
     }
     if (backlog_.size() == kMaxBacklog) {
       backlog_.pop_front();
-      ++backlog_dropped_;
     }
     backlog_.push_back(std::move(message));
   }
-}
-
-void CobaltDevToolsManagerDelegate::ReplayBacklog(
-    content::DevToolsAgentHostClientChannel* channel) {
-  if (backlog_dropped_) {
-    channel->DispatchProtocolMessageToClient(DroppedNotice(backlog_dropped_));
-  }
-  for (const auto& message : backlog_) {
-    channel->DispatchProtocolMessageToClient(message);
-  }
-}
-
-void CobaltDevToolsManagerDelegate::ClearBacklog() {
-  backlog_.clear();
-  backlog_dropped_ = 0;
 }
 
 }  // namespace cobalt

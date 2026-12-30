@@ -54,8 +54,9 @@ constexpr char kEnableActivityLifecycleCoordination[] =
 constexpr char kAllowCriticalMemoryPressureHandlingInForeground[] =
     "allow-critical-memory-pressure-handling-in-foreground";
 
-// Shows native log lines in the DevTools Console from startup on. Not available
-// in release (gold) builds, which have no DevTools.
+// Shows native log lines in the DevTools Console from startup on. Only
+// available in Starboard builds, except release (gold) ones, which have no
+// DevTools.
 constexpr char kEnableDevToolsNativeLogs[] = "enable-devtools-native-logs";
 
 }  // namespace switches

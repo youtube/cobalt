@@ -59,15 +59,12 @@ class CobaltDevToolsManagerDelegate
   void HandleSetNativeLogging(content::DevToolsAgentHostClientChannel* channel,
                               const crdtp::Dispatchable& command);
   void SetNativeLoggingEnabled(bool enabled);
-  void OnLogEntries(std::vector<LogForwarder::Entry> entries, size_t dropped);
-  void ReplayBacklog(content::DevToolsAgentHostClientChannel* channel);
-  void ClearBacklog();
+  void OnLogEntries(std::vector<LogForwarder::Entry> entries);
 
   // Clients that debug a page and enabled the Log domain.
   base::flat_set<raw_ptr<content::DevToolsAgentHostClientChannel>> log_clients_;
   // Serialized Log.entryAdded events.
   base::circular_deque<std::vector<uint8_t>> backlog_;
-  size_t backlog_dropped_ = 0;
 
   base::WeakPtrFactory<CobaltDevToolsManagerDelegate> weak_ptr_factory_{this};
 };
