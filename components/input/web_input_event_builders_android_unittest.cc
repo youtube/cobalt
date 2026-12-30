@@ -11,6 +11,7 @@
 #include "base/android/scoped_java_ref.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/events/android/key_event_utils.h"
@@ -519,5 +520,62 @@ TEST(WebInputEventBuilderAndroidTest,
     EXPECT_EQ(web_event.delta_units, ui::ScrollGranularity::kScrollByPixel);
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+TEST(WebInputEventBuilderAndroidTest, WebMouseWheelEventStylusScrollDirection) {
+  constexpr int kEventTimeNs = 5'000'000;
+  const base::TimeTicks event_time =
+      base::TimeTicks() + base::Nanoseconds(kEventTimeNs);
+
+  ui::test::ScopedEventTestTickClock clock;
+  clock.SetNowTicks(event_time);
+
+  const float kPixToDip = 0.5f;
+  const float kTicksX = 10.0f;
+  const float kTicksY = 5.0f;
+  const float kTickMultiplier = 2.0f;
+
+  ui::MotionEventAndroid::Pointer p0(0, 10.f, 20.f, 0.f, 0.f, 0.f, 0.f, 0.f,
+                                     ui::MotionEventAndroid::GetAndroidToolType(
+                                         ui::MotionEvent::ToolType::STYLUS));
+
+  JNIEnv* env = AttachCurrentThread();
+  const int kSources[] = {
+      AINPUT_SOURCE_MOUSE,
+      AINPUT_SOURCE_STYLUS,
+      AINPUT_SOURCE_STYLUS | AINPUT_SOURCE_MOUSE,
+  };
+  for (int source : kSources) {
+    base::android::ScopedJavaLocalRef<jobject> obj =
+        JNI_MotionEvent::Java_MotionEvent_obtain(
+            env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/10.f,
+            /*y=*/20.f,
+            /*metaState=*/0);
+    JNI_MotionEvent::Java_MotionEvent_setSource(env, obj, source);
+    auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
+        env, obj, kPixToDip, kTicksX, kTicksY, kTickMultiplier, event_time,
+        AMOTION_EVENT_ACTION_SCROLL,
+        /*pointer_count=*/1,
+        /*history_size=*/0,
+        /*action_index=*/-1,
+        /*android_action_button=*/0,
+        /*android_gesture_classification=*/0,
+        /*android_button_state=*/0,
+        /*raw_offset_x_pixels=*/0.f,
+        /*raw_offset_y_pixels=*/0.f,
+        /*for_touch_handle=*/false, &p0,
+        /*pointer1=*/nullptr);
+
+    WebMouseWheelEvent web_event =
+        input::WebMouseWheelEventBuilder::Build(*motion_event);
+
+    EXPECT_EQ(web_event.delta_x, -kTicksX * kTickMultiplier * kPixToDip);
+    EXPECT_EQ(web_event.wheel_ticks_x, -kTicksX);
+    EXPECT_EQ(web_event.delta_y, kTicksY * kTickMultiplier * kPixToDip);
+    EXPECT_EQ(web_event.wheel_ticks_y, kTicksY);
+    EXPECT_EQ(web_event.TimeStamp(), event_time);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // TODO(crbug.com/41353469): Add more tests for WebMouseEventBuilder

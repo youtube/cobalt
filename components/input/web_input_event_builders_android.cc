@@ -11,6 +11,7 @@
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "ui/events/android/key_event_utils.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/blink/blink_event_util.h"
@@ -262,7 +263,19 @@ WebMouseWheelEvent WebMouseWheelEventBuilder::Build(
   bool is_physical_mouse_scroll =
       (motion_event.GetSource() & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE &&
       motion_event.GetToolType(0) == ui::MotionEvent::ToolType::MOUSE;
+#if BUILDFLAG(IS_COBALT)
+  // On Android TV, pointer remotes reporting TOOL_TYPE_STYLUS emit AXIS_HSCROLL
+  // using the same sign convention as physical mice.
+  bool is_stylus_pointer_scroll =
+      ((motion_event.GetSource() & AINPUT_SOURCE_STYLUS) ==
+           AINPUT_SOURCE_STYLUS ||
+       (motion_event.GetSource() & AINPUT_SOURCE_MOUSE) ==
+           AINPUT_SOURCE_MOUSE) &&
+      motion_event.GetToolType(0) == ui::MotionEvent::ToolType::STYLUS;
+  if (is_physical_mouse_scroll || is_stylus_pointer_scroll) {
+#else
   if (is_physical_mouse_scroll) {
+#endif
     result.delta_x = -motion_event.ticks_x() * motion_event.GetTickMultiplier();
     result.wheel_ticks_x = -motion_event.ticks_x();
   } else {
