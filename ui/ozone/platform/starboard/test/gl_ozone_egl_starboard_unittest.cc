@@ -18,6 +18,7 @@
 
 #include "base/auto_reset.h"
 #include "starboard/egl.h"
+#include "starboard/extension/configuration.h"
 #include "starboard/gles.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gl/gl_implementation.h"
@@ -46,6 +47,10 @@ SbEglCastsToProperFunctionPointerType FakeGetProcAddress(const char* name) {
 }
 
 void FakeGlClear(SbGlBitfield mask) {}
+
+int FakeEglSwapInterval() {
+  return 2;
+}
 
 // Holds fake EGL_NO_DISPLAY query results and call counts for Starboard ANGLE
 // detection unit tests.
@@ -234,6 +239,24 @@ TEST(GLOzoneEGLStarboardTest, InitializeStaticGLBindings) {
   EXPECT_NE(gl::GetGLProcAddress("eglGetError"), nullptr);
 
   gl_ozone->ShutdownGL(nullptr);
+}
+
+// Verifies that GetPlatformEglSwapInterval returns the platform's configured
+// swap interval when available, and falls back to 1 when the Configuration
+// extension or its callback is absent.
+TEST(GLOzoneEGLStarboardTest, ReturnsPlatformEglSwapIntervalOrDefault) {
+  // Missing extension (optional in Starboard).
+  EXPECT_EQ(GetPlatformEglSwapInterval(nullptr), 1);
+
+  // Partial extension table without the callback.
+  CobaltExtensionConfigurationApi config = {};
+  config.name = kCobaltExtensionConfigurationName;
+  config.version = 1;
+  EXPECT_EQ(GetPlatformEglSwapInterval(&config), 1);
+
+  // Valid extension returns the configured (non-default) interval.
+  config.CobaltEglSwapInterval = &FakeEglSwapInterval;
+  EXPECT_EQ(GetPlatformEglSwapInterval(&config), 2);
 }
 
 }  // namespace ui
