@@ -189,6 +189,12 @@ class CORE_EXPORT HTMLVideoElement final
   std::string GetMaxVideoResolution() const override { return max_video_resolution_ ; }
 
   bool HasMaxVideoCapabilities() const { return !max_video_capabilities_.empty(); }
+
+  // Pairs this element with a Wasm host player using `video_surface_id`
+  // (0 clears it). Must be called before `src` is set.
+  void SetVideoSurfaceId(uint32_t video_surface_id,
+                         ExceptionState& exception_state);
+  uint32_t GetWasmVideoSurfaceId() const override { return video_surface_id_; }
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
 
  protected:
@@ -307,6 +313,7 @@ class CORE_EXPORT HTMLVideoElement final
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   std::string max_video_capabilities_;
   std::string max_video_resolution_;
+  uint32_t video_surface_id_ = 0;
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
 };
 

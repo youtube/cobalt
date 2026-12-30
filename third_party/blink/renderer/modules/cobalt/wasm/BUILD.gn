@@ -17,7 +17,6 @@ if (is_cobalt) {
 }
 
 assert(use_starboard_media, "This file is only for use_starboard_media builds")
-
 import("//third_party/blink/renderer/modules/modules.gni")
 
 # Blink bindings for CobaltWebAssembly and per-context V8WasmEnv ownership.
@@ -30,4 +29,18 @@ blink_modules_sources("wasm") {
   ]
 
   deps = [ "//cobalt/wasm:v8" ]
+
+  if (is_cobalt && use_starboard_media) {
+    # WebMediaPlayer pairing <video> elements with Wasm host players.
+    sources += [
+      "wasm_web_media_player.cc",
+      "wasm_web_media_player.h",
+    ]
+    deps += [
+      "//cc",
+      "//cobalt/media/service/mojom:mojom_blink",
+      "//components/viz/common",
+      "//media",
+    ]
+  }
 }

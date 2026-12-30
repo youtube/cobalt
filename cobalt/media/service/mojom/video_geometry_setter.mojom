@@ -5,6 +5,7 @@
 module cobalt.media.mojom;
 
 import "mojo/public/mojom/base/unguessable_token.mojom";
+import "sandbox/policy/mojom/sandbox.mojom";
 import "ui/gfx/geometry/mojom/geometry.mojom";
 import "ui/gfx/mojom/overlay_transform.mojom";
 
@@ -44,6 +45,9 @@ interface VideoGeometryChangeClient {
 
 // Interface to register a VideoGeometryChangeClient (e.g., a StarboardRenderer)
 // to listen to geometry changes for a give |overlay_plane_id|.
+// Exposed to renderers via BrowserInterfaceBroker and forwarded to the GPU
+// process.
+[ServiceSandbox=sandbox.mojom.Sandbox.kGpu]
 interface VideoGeometryChangeSubscriber {
 // A VideoGeometryChangeClient informs VideoGeometrySetterService its existence.
 // |overlay_plane_id| identifies the VideoGeometryChangeClient,

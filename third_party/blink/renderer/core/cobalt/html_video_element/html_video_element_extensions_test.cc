@@ -17,7 +17,9 @@
 #include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
+#include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/testing/dummy_page_holder.h"
+#include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 #if !BUILDFLAG(USE_STARBOARD_MEDIA)
@@ -48,6 +50,35 @@ TEST(HTMLVideoElementExtensionsTest, canGetAndSetMaxVideoResolution) {
   HTMLVideoElementExtensions::setMaxVideoResolution(
       *video, String("testString"), dummy_exception_state.GetExceptionState());
   ASSERT_EQ(video->GetMaxVideoResolution(), "testString");
+}
+
+TEST(HTMLVideoElementExtensionsTest, canGetAndSetVideoSurfaceId) {
+  test::TaskEnvironment task_environment;
+  std::unique_ptr<DummyPageHolder> dummy_page_holder =
+      std::make_unique<DummyPageHolder>();
+  V8TestingScope dummy_exception_state;
+  HTMLVideoElement* video =
+      MakeGarbageCollected<HTMLVideoElement>(dummy_page_holder->GetDocument());
+  ASSERT_EQ(video->GetWasmVideoSurfaceId(), 0u);
+  HTMLVideoElementExtensions::setVideoSurfaceId(
+      *video, 7, dummy_exception_state.GetExceptionState());
+  ASSERT_FALSE(dummy_exception_state.GetExceptionState().HadException());
+  ASSERT_EQ(video->GetWasmVideoSurfaceId(), 7u);
+}
+
+TEST(HTMLVideoElementExtensionsTest, canNotSetVideoSurfaceIdAfterSrc) {
+  test::TaskEnvironment task_environment;
+  std::unique_ptr<DummyPageHolder> dummy_page_holder =
+      std::make_unique<DummyPageHolder>();
+  V8TestingScope dummy_exception_state;
+  HTMLVideoElement* video =
+      MakeGarbageCollected<HTMLVideoElement>(dummy_page_holder->GetDocument());
+  video->setAttribute(html_names::kSrcAttr,
+                      AtomicString("https://example.com/video"));
+  HTMLVideoElementExtensions::setVideoSurfaceId(
+      *video, 7, dummy_exception_state.GetExceptionState());
+  ASSERT_TRUE(dummy_exception_state.GetExceptionState().HadException());
+  ASSERT_EQ(video->GetWasmVideoSurfaceId(), 0u);
 }
 
 }  // namespace blink

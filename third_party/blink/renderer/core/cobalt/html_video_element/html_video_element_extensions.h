@@ -36,6 +36,9 @@ class CORE_EXPORT HTMLVideoElementExtensions final {
   static void setMaxVideoResolution(HTMLVideoElement& video_element,
                                     const String& max_video_resolution,
                                     ExceptionState& exception_state);
+  static void setVideoSurfaceId(HTMLVideoElement& video_element,
+                                uint32_t video_surface_id,
+                                ExceptionState& exception_state);
 };
 
 }  // namespace blink

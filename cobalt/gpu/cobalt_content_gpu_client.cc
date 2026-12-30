@@ -24,6 +24,7 @@
 #include "cobalt/media/service/video_geometry_setter_service.h"
 #include "components/viz/service/display/starboard/video_geometry_setter.h"
 #include "content/public/child/child_thread.h"
+#include "mojo/public/cpp/bindings/binder_map.h"
 #include "ui/gl/gl_display.h"
 #include "ui/gl/gl_utils.h"
 
@@ -72,6 +73,16 @@ CobaltContentGpuClient::~CobaltContentGpuClient() = default;
 void CobaltContentGpuClient::GpuServiceInitialized(
     gpu::GpuChannelManager* channel_manager) {
   MaybeApplyGpuMemoryAblation(channel_manager);
+}
+
+void CobaltContentGpuClient::ExposeInterfacesToBrowser(
+    const gpu::GpuPreferences& gpu_preferences,
+    const gpu::GpuDriverBugWorkarounds& gpu_workarounds,
+    mojo::BinderMap* binders) {
+  // Bind on this thread, where VideoGeometrySetterService lives.
+  binders->Add<media::mojom::VideoGeometryChangeSubscriber>(
+      GetVideoGeometrySetterService()->GetBindSubscriberCallback(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
 }
 
 void CobaltContentGpuClient::PostSandboxInitialized() {
