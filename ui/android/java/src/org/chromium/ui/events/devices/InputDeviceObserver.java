@@ -9,6 +9,7 @@ import static org.chromium.build.NullUtil.assumeNonNull;
 import android.content.Context;
 import android.hardware.input.InputManager;
 import android.hardware.input.InputManager.InputDeviceListener;
+import android.os.Build;
 import android.util.ArrayMap;
 import android.view.InputDevice;
 
@@ -187,7 +188,9 @@ public class InputDeviceObserver implements InputDeviceListener {
         return new InputDeviceData(
                 device.getId(),
                 device.getName(),
-                device.isExternal(),
+                // InputDevice#isExternal is API 29; below Q treat the device as
+                // non-external (short-circuits the call on API 28).
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && device.isExternal(),
                 device.isVirtual(),
                 device.getVendorId(),
                 device.getProductId());

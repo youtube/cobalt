@@ -330,6 +330,14 @@ public class ContentViewRenderView extends FrameLayout {
       if (mSurfaceControl == null) {
         return;
       }
+      // NEW GUARD: SurfaceControl.Transaction and SurfaceControl#release are
+      // API 29. A non-null mSurfaceControl is only ever created on API 34+ (see
+      // ensureSurfaceControl), so this never runs below API 34; the explicit
+      // check makes that invariant visible to lint, which cannot see it across
+      // methods.
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        return;
+      }
 
       try {
         if (detachFromWindow) {
@@ -354,8 +362,7 @@ public class ContentViewRenderView extends FrameLayout {
           .addStartupCompletedObserver(
               new BrowserStartupController.StartupCallback() {
                 @Override
-                public void onSuccess(
-                    BrowserStartupController.@Nullable StartupMetrics metrics) {
+                public void onSuccess(BrowserStartupController.@Nullable StartupMetrics metrics) {
                   Log.i(TAG, "ContentViewRenderView: Startup complete");
                   while (!mPendingTasks.isEmpty()) {
                     mPendingTasks.remove(0).run();

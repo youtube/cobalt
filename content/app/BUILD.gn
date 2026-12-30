@@ -122,17 +122,26 @@ source_set("app") {
       "android/content_jni_onload.cc",
       "android/content_main_android.cc",
       "android/content_main_android.h",
-      "android/javaless_child_process_service.cc",
       "android/library_loader_hooks.cc",
       "android/library_loader_hooks.h",
     ]
     deps += [
-      "//base:build_info_aidl_native",
-      "//base:process_launcher_aidl_native",
-      "//content/common",
       "//mojo/public/java/system:native_support",
       "//ui/gl",
     ]
+
+    # The javaless child-process service uses the NDK binder/AIDL
+    # (build_info / process_launcher *_aidl_native), which requires API 29.
+    # Cobalt targets API 28, so exclude it there (matches the
+    # android_ndk_api_level >= 29 gate on build_info_aidl_native in //base).
+    if (android_ndk_api_level >= 29) {
+      sources += [ "android/javaless_child_process_service.cc" ]
+      deps += [
+        "//base:build_info_aidl_native",
+        "//base:process_launcher_aidl_native",
+        "//content/common",
+      ]
+    }
   }
 
   if (is_mac) {
