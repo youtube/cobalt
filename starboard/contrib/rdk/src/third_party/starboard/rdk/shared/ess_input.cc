@@ -480,9 +480,10 @@ void EssInput::OnKeyboardKey(unsigned int key, SbInputEventType type) {
   unsigned int modifiers = key_modifiers_;
   LinuxKeyMapping::MapKeyCodeAndModifiers(key, modifiers);
 
-  bool repeatable =
-    (key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN ||
-     key == KEY_FASTFORWARD || key == KEY_REWIND) && (modifiers == 0);
+  bool repeatable = (key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP ||
+                     key == KEY_DOWN || key == KEY_FASTFORWARD ||
+                     key == KEY_REWIND || key == KEY_KPLEFTPAREN) &&
+                    (modifiers == 0);
 
   if (type == kSbInputEventTypePress && repeatable && key == key_repeat_key_ && key_repeat_state_)
     return;
