@@ -59,11 +59,16 @@ jobs:
           token: ${{ secrets.CHERRY_PICK_TOKEN }}
 
       - name: Prepare Cherry Pick Branch
+        id: prepare
         env:
           SOURCE_BRANCH: ${{ matrix.branch.source }}
           TARGET_BRANCH: ${{ matrix.branch.target }}
+          AUTOROLL_FILE: ${{ matrix.branch.autoroll }}
           FETCH_DEPTH: 1000
+          DEEPEN_STEP: 500
+          MAX_DEEPEN_ATTEMPTS: 10
         run: |
+          set -eo pipefail
           set -x
 
           git config --global submodule.recurse false
@@ -89,9 +94,47 @@ jobs:
               "${TARGET_BRANCH}" --no-track
           fi
 
-          # Fetch enough history for source branch.
+          # Fetch enough history for source branch so the target branch's
+          # AUTOROLL start commit is connected to SOURCE_BRANCH in the shallow
+          # commit graph. Label mode keeps AUTOROLL pinned, and git cat-file
+          # alone would falsely succeed either when the pin commit was already
+          # fetched as part of TARGET_BRANCH or when the blob:none partial-clone
+          # promisor lazily fetches the commit object on demand without
+          # connecting it to SOURCE_BRANCH.
           git fetch --depth="${FETCH_DEPTH}" --no-recurse-submodules origin \
             "${SOURCE_BRANCH}:${SOURCE_BRANCH}"
+          RAW_START_SHA=$(git show "${TARGET_BRANCH}:${AUTOROLL_FILE}")
+          START_SHA="${RAW_START_SHA#"${RAW_START_SHA%%[![:space:]]*}"}"
+          START_SHA="${START_SHA%"${START_SHA##*[![:space:]]}"}"
+          START_SHA="${START_SHA#CONFLICTED:}"
+          if [[ ! "${START_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            SAFE_START_SHA="${START_SHA//[[:cntrl:]]/ }"
+            echo "::error::Invalid AUTOROLL start commit in ${TARGET_BRANCH}:${AUTOROLL_FILE}: '${SAFE_START_SHA}'."
+            exit 1
+          fi
+          DEEPEN_ATTEMPTS=0
+          while ! git merge-base --is-ancestor "${START_SHA}" "${SOURCE_BRANCH}" 2>/dev/null; do
+            DEEPEN_ATTEMPTS=$((DEEPEN_ATTEMPTS + 1))
+            if (( DEEPEN_ATTEMPTS > MAX_DEEPEN_ATTEMPTS )); then
+              echo "::error::Could not connect AUTOROLL start commit ${START_SHA} to ${SOURCE_BRANCH} after ${MAX_DEEPEN_ATTEMPTS} deepen attempts."
+              exit 1
+            fi
+            PREV_COUNT=$(git rev-list --count "${SOURCE_BRANCH}")
+            git fetch --no-tags --deepen="${DEEPEN_STEP}" --no-recurse-submodules origin \
+              "${SOURCE_BRANCH}:${SOURCE_BRANCH}"
+            NEW_COUNT=$(git rev-list --count "${SOURCE_BRANCH}")
+            if (( NEW_COUNT <= PREV_COUNT )); then
+              echo "::error::AUTOROLL start commit ${START_SHA} is not an ancestor of ${SOURCE_BRANCH} after fetching full history."
+              exit 1
+            fi
+          done
+          PIN_EPOCH=$(git log -1 --format=%ct "${START_SHA}" 2>/dev/null || true)
+          if [[ "${PIN_EPOCH}" =~ ^[0-9]+$ ]]; then
+            # Subtract 1 day as a timezone/clock-skew safety buffer for GitHub's
+            # date-granularity merged:>= filter.
+            PIN_DATE=$(date -u -d "@$((PIN_EPOCH - 86400))" +%Y-%m-%d)
+            echo "pin_date=${PIN_DATE}" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Set Up GitHub CLI
         env:
@@ -126,8 +169,23 @@ jobs:
           GH_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
           SOURCE_BRANCH: ${{ matrix.branch.source }}
           TARGET_BRANCH: ${{ matrix.branch.target }}
+          PIN_DATE: ${{ steps.prepare.outputs.pin_date }}
         run: |
-          gh pr list --state merged --base "${SOURCE_BRANCH}" --label "cp-${TARGET_BRANCH}" --limit 1000 --json number,labels > "${RUNNER_TEMP}/candidate_prs.json"
+          GH_ARGS=(
+            --state merged
+            --base "${SOURCE_BRANCH}"
+            --label "cp-${TARGET_BRANCH}"
+            --limit 1000
+            --json number,labels
+          )
+          if [[ -n "${PIN_DATE}" ]]; then
+            GH_ARGS+=(--search "merged:>=${PIN_DATE}")
+          fi
+          gh pr list "${GH_ARGS[@]}" > "${RUNNER_TEMP}/candidate_prs.json"
+          PR_COUNT=$(jq 'length' "${RUNNER_TEMP}/candidate_prs.json")
+          if (( PR_COUNT >= 1000 )); then
+            echo "::warning::Candidate PR query hit the 1000-PR Search API limit (merged>=${PIN_DATE:-unbounded}); older labeled PRs may be truncated."
+          fi
 
       - name: Cherry Pick Merged PRs
         id: autoroll
