@@ -52,7 +52,8 @@
     "target": "starboard/nplb:nplb_loader",
     "executable": "out/evergreen-arm-hardfp-rdk_devel/nplb_loader.py",
     "runs_on": "device",
-    "test_type": "gtest"
+    "test_type": "gtest",
+    "shards": 2
   },
   {
     "target": "third_party/abseil-cpp:absl_hardening_tests_loader",

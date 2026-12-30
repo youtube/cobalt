@@ -98,10 +98,12 @@ def AddTestLauncherOptions(parser):
            'logdog.')
   parser.add_argument(
       '--test-launcher-shard-index',
+      '--gtest_shard_index',
       type=int, default=os.environ.get('GTEST_SHARD_INDEX', 0),
       help='Index of the external shard to run.')
   parser.add_argument(
       '--test-launcher-total-shards',
+      '--gtest_total_shards',
       type=int, default=os.environ.get('GTEST_TOTAL_SHARDS', 1),
       help='Total number of external shards.')
 

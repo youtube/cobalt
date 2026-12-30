@@ -25,7 +25,8 @@
     "target": "cobalt:cobalt_unittests",
     "executable": "out/android-arm_devel/cobalt_unittests_apk/cobalt_unittests-debug.apk",
     "runs_on": "device",
-    "test_type": "gtest"
+    "test_type": "gtest",
+    "shards": 2
   },
   {
     "target": "components/memory_pressure:memory_pressure_unittests",

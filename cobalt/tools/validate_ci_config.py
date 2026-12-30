@@ -14,11 +14,13 @@
 # limitations under the License.
 """Validates GitHub Actions configuration files for consistency."""
 
+import glob
 import json
 import os
 import unittest
 
 _MAX_SHARDS = 10
+_NON_SHARDABLE_TARGETS = frozenset({'player_filter_tests'})
 
 
 class TestCIConfigConsistency(unittest.TestCase):
@@ -101,117 +103,83 @@ class TestCIConfigConsistency(unittest.TestCase):
 
   def _validate_test_target_shards(self, entries, source_label):
     """Validates optional per-target 'shards' fields in test_targets.json."""
-    self.assertIsInstance(
-        entries, list, f'{source_label}: test_targets.json root must be a list')
+    self.assertIsInstance(entries, list, f'{source_label}: root must be a list')
     for idx, entry in enumerate(entries):
       if not isinstance(entry, dict) or 'shards' not in entry:
         continue
       shards = entry['shards']
       target = entry.get('target', '')
       target_label = target or 'unnamed'
-      item_label = f'{source_label}[{idx}] ({target_label})'
+      label = f'{source_label}[{idx}] ({target_label})'
       self.assertTrue(
-          isinstance(shards, int) and not isinstance(shards, bool),
-          f'{item_label}: shards must be an int, got {shards!r}',
-      )
-      self.assertTrue(
+          isinstance(shards, int) and not isinstance(shards, bool) and
           1 <= shards <= _MAX_SHARDS,
-          f'{item_label}: shards must be between 1 and {_MAX_SHARDS}, '
-          f'got {shards}',
+          f'{label}: shards must be int in 1..{_MAX_SHARDS}, got {shards!r}',
       )
       self.assertEqual(
-          entry.get('runs_on'),
-          'device',
-          f'{item_label}: shards is only supported for runs_on="device"',
+          (entry.get('runs_on'), entry.get('test_type')),
+          ('device', 'gtest'),
+          f'{label}: shards requires runs_on="device" and test_type="gtest"',
       )
       target_name = target.split(':')[-1] if isinstance(target, str) else ''
-      self.assertIn(
-          'cobalt_browsertests',
-          target_name,
-          f'{item_label}: shards is only supported on cobalt_browsertests '
-          'targets',
-      )
+      if shards > 1:
+        self.assertNotIn(
+            target_name,
+            _NON_SHARDABLE_TARGETS,
+            f'{label}: dynamic test registration is unsafe to shard '
+            '(see starboard/shared/starboard/player/filter/testing/'
+            'test_util.cc:150-237)',
+        )
 
   def test_test_targets_shards_consistency(self):
     """Verifies per-target shards config across all test_targets.json files."""
-    if not os.path.exists(self.targets_dir):
-      return
-    checked_files = 0
-    for platform_dir in sorted(os.listdir(self.targets_dir)):
-      path = os.path.join(self.targets_dir, platform_dir, 'test_targets.json')
-      if not os.path.isfile(path):
-        continue
+    paths = sorted(
+        glob.glob(os.path.join(self.targets_dir, '*', 'test_targets.json')))
+    for path in paths:
       with open(path, 'r', encoding='utf-8') as f:
-        entries = json.load(f)
-      self._validate_test_target_shards(entries,
-                                        f'{platform_dir}/test_targets.json')
-      checked_files += 1
-    self.assertGreater(checked_files, 0, 'Expected test_targets.json files')
+        self._validate_test_target_shards(
+            json.load(f), os.path.relpath(path, self.targets_dir))
+    self.assertGreater(len(paths), 0, 'Expected test_targets.json files')
 
   def test_test_target_shards_validator_rejects_invalid_entries(self):
     """Verifies shard validator catches invalid types, bounds, and targets."""
+    base = {
+        'target': 'cobalt:cobalt_unittests',
+        'runs_on': 'device',
+        'test_type': 'gtest',
+    }
+    player = (
+        'starboard/shared/starboard/player/filter/testing:player_filter_tests')
     self._validate_test_target_shards(
         [
             {
                 'TODO': 'metadata entry without target'
             },
             {
-                'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-                'runs_on': 'device',
-                'test_type': 'gtest',
-                'shards': 1,
+                **base, 'shards': 1
             },
             {
-                'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-                'runs_on': 'device',
-                'test_type': 'gtest',
-                'shards': 10,
+                **base, 'shards': 10
+            },
+            {
+                **base, 'target': player,
+                'shards': 1
             },
         ],
         'valid_sample',
     )
-
-    invalid_entries = [
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'device',
-            'shards': True,
-        },
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'device',
-            'shards': 1.5,
-        },
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'device',
-            'shards': '4',
-        },
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'device',
-            'shards': 0,
-        },
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'device',
-            'shards': 11,
-        },
-        {
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-            'runs_on': 'host',
-            'shards': 4,
-        },
-        {
-            'target': 'cobalt:cobalt_unittests',
-            'runs_on': 'device',
-            'shards': 4,
-        },
+    invalid_overrides = [
+        ('shards', bad_shards) for bad_shards in (True, 1.5, 2.0, '4', 0, 11)
+    ] + [
+        ('runs_on', 'host'),
+        ('test_type', 'e2e_test'),
+        ('test_type', 'browsertest'),
+        ('target', player),
     ]
-    for bad_entry in invalid_entries:
-      with self.subTest(entry=bad_entry):
-        with self.assertRaises(AssertionError):
-          self._validate_test_target_shards([bad_entry], 'invalid_sample')
+    for key, value in invalid_overrides:
+      bad = {**base, 'shards': 2, key: value}
+      with self.subTest(entry=bad), self.assertRaises(AssertionError):
+        self._validate_test_target_shards([bad], 'invalid_sample')
 
 
 if __name__ == '__main__':
