@@ -471,13 +471,16 @@ android_apk("cobalt_apk") {
     ":coat_assets",
     ":cobalt_apk_java",
     "//components/crash/android:java",
-    "//components/crash/core/app:chrome_crashpad_handler_named_as_so",
     "//components/metrics:metrics_java",
   ]
 
   # This is the packaging strategy used by Chrome on Android L through M. In a
   # production implementation we should consider the N through P or Q+
   # approaches described in docs/android_native_libraries.md.
+  # Keep loadable_modules dependencies in asset_deps rather than deps so
+  # cobalt_apk__java and java_walk_keys do not traverse native executable deps.
+  asset_deps =
+      [ "//components/crash/core/app:chrome_crashpad_handler_named_as_so" ]
   loadable_modules = [ "$root_out_dir/libchrome_crashpad_handler.so" ]
 
   shared_libraries = [ ":libchrobalt" ]
