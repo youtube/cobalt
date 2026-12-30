@@ -85,6 +85,12 @@ class CC_EXPORT DirectTilingController {
   PaintImageIdFlatSet OnPrepareTilesStart();
   void OnPrepareTilesFinished(const PaintImageIdFlatSet& settled_images,
                               bool did_prepare_tiles);
+  // True while OnPrepareTilesStart() updates draw properties. The enclosing
+  // PrepareTiles() handles the resulting tile updates itself, and the scheduler
+  // does not allow requesting another PrepareTiles() from within one.
+  bool is_updating_draw_properties() const {
+    return is_updating_draw_properties_;
+  }
 
   bool HasActiveAnimationForDirectCheckerInvalidation() const;
   bool AffectedActivePictureLayersUseDirectQuads() const;
@@ -116,6 +122,7 @@ class CC_EXPORT DirectTilingController {
   base::TimeTicks holdoff_until_;
   base::TimeTicks max_holdoff_until_;
   bool timer_armed_ = false;
+  bool is_updating_draw_properties_ = false;
   base::CancelableOnceClosure holdoff_closure_;
   bool checker_invalidation_timer_armed_ = false;
   base::CancelableOnceClosure checker_invalidation_deferral_closure_;
