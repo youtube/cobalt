@@ -27,6 +27,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "third_party/blink/public/common/buildflags.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/renderer/bindings/core/v8/native_value_traits_impl.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_tester.h"
@@ -43,7 +44,9 @@
 #include "third_party/blink/renderer/core/frame/navigator.h"
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/blink/renderer/platform/peerconnection/rtc_video_encoder_factory.h"
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
@@ -313,7 +316,9 @@ const double kFramerate = 20.5;
 const int kWidth = 3840;
 const int kHeight = 2160;
 const int kBitrate = 2391000;
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 const char kWebrtcVideoContentType[] = "video/VP9; profile-id=\"0\"";
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 const char kWebrtcAudioContentType[] = "audio/opus";
 
 // Construct AudioConfig using the constants above.
@@ -366,6 +371,7 @@ MediaDecodingConfiguration* CreateDecodingConfig() {
       kVideoContentType, V8MediaDecodingType::Enum::kMediaSource);
 }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 // Construct webrtc decoding VideoConfig using the constants above.
 MediaDecodingConfiguration* CreateWebrtcDecodingConfig() {
   return CreateVideoConfig<MediaDecodingConfiguration>(
@@ -377,6 +383,7 @@ MediaEncodingConfiguration* CreateWebrtcEncodingConfig() {
   return CreateVideoConfig<MediaEncodingConfiguration>(
       kWebrtcVideoContentType, V8MediaEncodingType::Enum::kWebrtc);
 }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 // Construct PredicitonFeatures matching the CreateDecodingConfig, using the
 // constants above.
@@ -394,6 +401,7 @@ media::mojom::blink::PredictionFeatures CreateFeatures() {
   return features;
 }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 // Construct WebrtcPredicitonFeatures matching the CreateWebrtc{Decoding,
 // Encoding}Config, using the constants above.
 media::mojom::blink::WebrtcPredictionFeatures CreateWebrtcFeatures(
@@ -404,6 +412,7 @@ media::mojom::blink::WebrtcPredictionFeatures CreateWebrtcFeatures(
   features.video_pixels = kWidth * kHeight;
   return features;
 }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 // Types of smoothness predictions.
 enum class PredictionType {
@@ -426,6 +435,7 @@ DbCallback(const media::mojom::blink::PredictionFeatures& expected_features,
   };
 }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 // Makes DB (WebrtcPerfHistoryService) callback for use with gtest WillOnce().
 // Callback will verify |features| and |framerate| matches |expected_features|
 // and |expected_framreate| and run with provided values for |is_smooth|.
@@ -444,6 +454,7 @@ WebrtcDbCallback(
     std::move(got_info_cb).Run(is_smooth);
   };
 }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 testing::Action<void(base::OnceClosure)> GpuFactoriesNotifyCallback() {
   return [](base::OnceClosure cb) { std::move(cb).Run(); };
@@ -844,6 +855,7 @@ TEST(MediaCapabilitiesTests, PredictionCallbackPermutations) {
   } while (std::next_permutation(callback_order.begin(), callback_order.end()));
 }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 // WebRTC decodingInfo tests.
 TEST(MediaCapabilitiesTests, WebrtcDecodingBasicAudio) {
   test::TaskEnvironment task_environment;
@@ -1266,6 +1278,24 @@ TEST(MediaCapabilitiesTests, WebrtcEncodeOverridePowerEfficientIsSmooth) {
   EXPECT_CALL(mock_gpu_factories, GetTaskRunner())
       .WillOnce(Return(base::SequencedTaskRunner::GetCurrentDefault()));
 }
+#else
+TEST(MediaCapabilitiesTests, WebrtcDisabledReturnsUnsupported) {
+  test::TaskEnvironment task_environment;
+  MediaCapabilitiesTestContext context;
+
+  MediaCapabilitiesInfo* decoding_info =
+      DecodingInfo(CreateWebrtcAudioDecodingConfig(), &context);
+  EXPECT_FALSE(decoding_info->supported());
+  EXPECT_FALSE(decoding_info->smooth());
+  EXPECT_FALSE(decoding_info->powerEfficient());
+
+  MediaCapabilitiesInfo* encoding_info =
+      EncodingInfo(CreateWebrtcAudioEncodingConfig(), &context);
+  EXPECT_FALSE(encoding_info->supported());
+  EXPECT_FALSE(encoding_info->smooth());
+  EXPECT_FALSE(encoding_info->powerEfficient());
+}
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 TEST(MediaCapabilitiesTests, KeySystemTrackConfiguration_EncryptionScheme) {
   ScopedKeySystemTrackConfigurationEncryptionSchemeForTest
