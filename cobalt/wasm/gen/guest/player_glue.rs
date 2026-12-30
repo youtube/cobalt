@@ -75,7 +75,9 @@ pub(crate) fn new_cobalt_player_error_callback(
             message: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 16 && align_of::<Header_<'_>>() == 4);
-        let payload_ = Payload::take(payload_size);
+        // SAFETY: no other payload is alive. A call from the host takes its
+        // payload once, and such calls do not nest (R7.15).
+        let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
         f_(header_.player, header_.error, header_.message)

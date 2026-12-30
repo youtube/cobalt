@@ -364,7 +364,10 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
     self.assertIn(
         'const _: () = assert!(size_of::<Header_<\'_>>() == 20 && '
         'align_of::<Header_<\'_>>() == 4);\n'
-        'let payload_ = Payload::take(payload_size);\n'
+        '// SAFETY: no other payload is alive. A call from the host takes '
+        'its\n'
+        '// payload once, and such calls do not nest (R7.15).\n'
+        'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
         "let header_ = unsafe { payload_.header::<Header_<'_>>() };\n"
         'let result_ = __cobalt_demo_on_event(header_.name, '
@@ -423,12 +426,11 @@ class RustPayloadTest(unittest.TestCase):
                                       ('callbacks', 'payload', 'wire')).files()
 
   def test_every_payload_is_taken_and_read_in_the_same_way(self):
+    take = 'let payload_ = unsafe { Payload::take(payload_size) };\n'
     takes = 0
     for name, text in self.files.items():
-      takes += text.count('let payload_ = Payload::take(payload_size);\n')
-      self.assertEqual(
-          text.count('Payload::take('),
-          text.count('let payload_ = Payload::take(payload_size);\n'), name)
+      takes += text.count(take)
+      self.assertEqual(text.count('Payload::take('), text.count(take), name)
       self.assertEqual(
           text.count('Payload::take('),
           text.count('let header_ = unsafe { payload_.header::<Header_'), name)
@@ -441,13 +443,16 @@ class RustPayloadTest(unittest.TestCase):
     self.assertIn(
         "const _: () = assert!(size_of::<Header_<'_>>() == 184 && "
         "align_of::<Header_<'_>>() == 8);\n"
-        'let payload_ = Payload::take(payload_size);\n'
+        '// SAFETY: no other payload is alive. A call from the host takes '
+        'its\n'
+        '// payload once, and such calls do not nest (R7.15).\n'
+        'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
         "let header_ = unsafe { payload_.header::<Header_<'_>>() };\n"
         'let result_ = __cobalt_zoo_on_herd(&header_.herd, header_.herds, '
         '&header_.outline);\n', self.files['zoo_glue.rs'])
     self.assertIn(
-        'let payload_ = Payload::take(payload_size);\n'
+        'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
         'let header_ = unsafe { payload_.header::<Header_>() };\n'
         '__cobalt_zoo_on_matrix(', self.files['zoo_glue.rs'])

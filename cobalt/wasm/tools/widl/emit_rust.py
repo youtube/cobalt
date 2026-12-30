@@ -507,7 +507,9 @@ class RustEmitter:
                  'align_of::<%s>() == %d);' %
                  (header, decl.header_size, header, decl.header_align))
     lines += [
-        'let payload_ = Payload::take(payload_size);',
+        '// SAFETY: no other payload is alive. A call from the host takes its',
+        '// payload once, and such calls do not nest (R7.15).',
+        'let payload_ = unsafe { Payload::take(payload_size) };',
         '// SAFETY: `Header_` is the header of this %s (R13.11).' % what,
         'let header_ = unsafe { payload_.header::<%s>() };' % header,
     ]

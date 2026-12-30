@@ -2663,7 +2663,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 *Informative.* So the glue of a payload takes the same time whatever the payload holds: it has no loop over an array. The host has that loop, where it writes each pair (R16.38).
 
-- **R17.34** The binding trusts the host for what it receives. It builds a `&str` from received bytes without checking them (R6.27). It reads a `bool` byte as a `bool` (R6.4). It uses the addresses and counts of a payload as they are (R13.11), and does not check that they lie inside the payload. In a build with debug assertions, the support code checks that the header fits the payload size, and nothing more.
+- **R17.34** The binding trusts the host for what it receives. It builds a `&str` from received bytes without checking them (R6.27). It reads a `bool` byte as a `bool` (R6.4). It uses the addresses and counts of a payload as they are (R13.11), and does not check that they lie inside the payload. The support code checks that the header fits the payload size, in every build, and nothing more.
 
 *Informative.* In Rust, a `bool` that is not 0 or 1, and text that is not UTF-8, are undefined behaviour: the guest does not stop at a defined point, as it does with a panic. An enum value is never undefined behaviour: the generated type is a `u32` (R17.8).
 
@@ -2703,7 +2703,7 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
 - **R17.36** The glue function of an export does these steps:
   1. If the export has a payload (R13.9):
      - it declares the header as a local `#[repr(C)] struct Header_`, with one member for each parameter, and checks its size and alignment at compile time. The struct has a lifetime parameter, `Header_<'a>`, if a member is a string, a variable-length array, an optional value or an indirect struct;
-     - `let payload_ = Payload::take(payload_size);`. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`;
+     - `let payload_ = unsafe { Payload::take(payload_size) };`. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`. `Payload::take()` is an unsafe function, because no other payload may be in use when it is called: a call from the host takes its payload once, and such calls do not nest (R7.15);
      - `let header_ = unsafe { payload_.header::<Header_<'_>>() };`, which gives a reference to the header where it is, at the start of the payload. The host wrote it as that struct (R17.33).
   2. It calls the app's function, `__<name>(…)` (R17.37), with the arguments of the table.
   3. It returns the result: `result_ as u32` for `bool` and for an `i32`, `result_.0` for an enum, `result_ as u64` for an `i64`, and the number itself otherwise.
@@ -2751,7 +2751,9 @@ pub(crate) fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
         url: &'a str,
     }
     const _: () = assert!(size_of::<Header_<'_>>() == 8 && align_of::<Header_<'_>>() == 4);
-    let payload_ = Payload::take(payload_size);
+    // SAFETY: no other payload is alive. A call from the host takes its
+    // payload once, and such calls do not nest (R7.15).
+    let payload_ = unsafe { Payload::take(payload_size) };
     // SAFETY: `Header_` is the header of this export (R13.11).
     let header_ = unsafe { payload_.header::<Header_<'_>>() };
     let result_ = __cobalt_app_on_deep_link(header_.url);
@@ -2821,7 +2823,9 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
             keys: &'a [CobaltDrmKeyInfo<'a>],
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
-        let payload_ = Payload::take(payload_size);
+        // SAFETY: no other payload is alive. A call from the host takes its
+        // payload once, and such calls do not nest (R7.15).
+        let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
         f_(header_.drm_system, header_.session_id, header_.keys)
@@ -2867,7 +2871,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; a callback that is made when no slot is left for it (R17.39); and a call of a run function while a callback is running, which breaks R7.15. The binding checks the last case in every build, for a callback that is in use: for one that the guest has dropped, the call does nothing (R13.8). A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
+- **R17.43** The binding panics in these cases: a `take` that returns 0; a payload that is smaller than its header (R17.34); a callback that is made when no slot is left for it (R17.39); and a call of a run function while a callback is running, which breaks R7.15. The binding checks the last case in every build, for a callback that is in use: for one that the guest has dropped, the call does nothing (R13.8). A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
 
 ---
 
