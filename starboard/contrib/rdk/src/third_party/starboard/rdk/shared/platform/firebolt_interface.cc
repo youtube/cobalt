@@ -152,6 +152,10 @@ std::optional<std::string> FireboltInterface::FireboltDevice::firmware_version()
   return {};
 }
 
+std::optional<std::string> FireboltInterface::FireboltDevice::friendly_name() {
+  return {};
+}
+
 std::optional<bool> FireboltInterface::FireboltDevice::is_connection_type_wireless() {
   return {};
 }

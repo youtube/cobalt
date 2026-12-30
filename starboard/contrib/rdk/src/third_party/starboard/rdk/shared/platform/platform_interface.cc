@@ -153,6 +153,12 @@ class TracePlatformInterface final : public PlatformInterface {
       return ret;
     }
 
+    std::optional<std::string> friendly_name() override {
+      auto ret = device_.friendly_name();
+      TRACE_INFO() << "device.friendly_name: " << ret;
+      return ret;
+    }
+
     std::optional<bool> is_connection_type_wireless() override {
       auto ret = device_.is_connection_type_wireless();
       TRACE_INFO() << "device.is_connection_type_wireless: " << ret;
@@ -300,6 +306,11 @@ class CompositeInterface final : public PlatformInterface {
       return parent_.forAnyDevice<std::string>([](IDevice& device) {
         return device.firmware_version();
       });
+    }
+
+    std::optional<std::string> friendly_name() override {
+      return parent_.forAnyDevice<std::string>(
+          [](IDevice& device) { return device.friendly_name(); });
     }
 
     std::optional<bool> is_connection_type_wireless() override {
