@@ -124,10 +124,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
           GH_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
-          SOURCE_BRANCH: ${{ matrix.branch.source }}
           TARGET_BRANCH: ${{ matrix.branch.target }}
         run: |
-          gh pr list --state merged --base "${SOURCE_BRANCH}" --label "cp-${TARGET_BRANCH}" --limit 1000 --json number,labels > "${RUNNER_TEMP}/candidate_prs.json"
+          # Omit --base so stacked PRs whose baseRefName stayed stack/* are
+          # still included (autoroll.py only walks commits on SOURCE_BRANCH),
+          # and include mergeCommit so commits without a trailing (#PR) suffix
+          # can still be resolved by SHA.
+          gh pr list --state merged --label "cp-${TARGET_BRANCH}" --limit 1000 --json number,labels,mergeCommit > "${RUNNER_TEMP}/candidate_prs.json"
 
       - name: Cherry Pick Merged PRs
         id: autoroll
