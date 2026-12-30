@@ -159,6 +159,10 @@ class Shell : public WebContentsDelegate, public WebContentsObserver {
     return splash_screen_web_contents_.get();
   }
 
+  bool is_hiding_main_page_for_splash() const {
+    return is_hiding_main_page_for_splash_;
+  }
+
   bool skip_for_testing() const { return skip_for_testing_; }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -373,6 +377,9 @@ class Shell : public WebContentsDelegate, public WebContentsObserver {
   bool is_native_video_splash_screen_;
   bool is_main_frame_loaded_ = false;
   bool has_switched_to_main_frame_ = false;
+  // True while the main WebContents is intentionally hidden waiting for the
+  // remaining video splash screen duration before SwitchToMainWebContents().
+  bool is_hiding_main_page_for_splash_ = false;
   base::TimeTicks splash_screen_start_time_;
   // Startup timing metrics of the launch. Null for windows other than the
   // first one.

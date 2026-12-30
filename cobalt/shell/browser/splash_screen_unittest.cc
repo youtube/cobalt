@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
@@ -1621,6 +1622,240 @@ TEST_F(SplashScreenTest, StartupMetricsForUnsupportedNativeVideo) {
                                     0);
   histogram_tester.ExpectTotalCount("Cobalt.Startup.Timeline.MainVisible.Image",
                                     1);
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+namespace {
+
+// Records WebContents visibility changes on the UI thread for the observed
+// WebContents lifetime.
+class VisibilityChangeRecorder : public WebContentsObserver {
+ public:
+  explicit VisibilityChangeRecorder(WebContents* web_contents)
+      : WebContentsObserver(web_contents) {}
+
+  void OnVisibilityChanged(Visibility visibility) override {
+    visibilities_.push_back(visibility);
+  }
+
+  const std::vector<Visibility>& visibilities() const { return visibilities_; }
+
+ private:
+  std::vector<Visibility> visibilities_;
+};
+
+}  // namespace
+
+// User journey: A user launches Cobalt in the foreground with video splash
+// enabled, kHideMainPageDuringVideoSplashScreen disabled, and the main page
+// finishes loading before the 1500ms minimum splash duration elapses. While
+// waiting for the timer to dismiss the splash screen, the main WebContents must
+// remain visible with no HIDDEN or OCCLUDED transitions.
+TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhileWaitingForTimer) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen},
+      {cobalt::features::kHideMainPageDuringVideoSplashScreen});
+
+  Shell* shell = CreateShellWithSplashScreen();
+  VisibilityChangeRecorder recorder(shell->web_contents());
+
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+  CallOnSplashScreenVideoStarted(shell);
+  task_environment()->FastForwardBy(base::Milliseconds(500));
+  CallLoadProgressChanged(shell, 1.0);
+
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_FALSE(HasSwitchedToMainFrame(shell));
+
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  task_environment()->FastForwardBy(base::Milliseconds(1100));
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_THAT(recorder.visibilities(), testing::Each(Visibility::VISIBLE));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// User journey: A user launches Cobalt in the foreground with video splash and
+// kHideMainPageDuringVideoSplashScreen enabled, and the main page finishes
+// loading after the 1500ms minimum splash duration has already elapsed
+// (remaining_delay == 0). Scheduling and executing the immediate switch must
+// not trigger a 0ms hidden/shown cycle on the main WebContents.
+TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhenMinDurationElapsed) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
+
+  Shell* shell = CreateShellWithSplashScreen();
+  VisibilityChangeRecorder recorder(shell->web_contents());
+
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+  CallOnSplashScreenVideoStarted(shell);
+  task_environment()->FastForwardBy(base::Milliseconds(2000));
+
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  CallLoadProgressChanged(shell, 1.0);
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::VISIBLE);
+
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_THAT(recorder.visibilities(), testing::Each(Visibility::VISIBLE));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// User journey: A user launches Cobalt with video splash and
+// kHideMainPageDuringVideoSplashScreen enabled and the OS conceals the app
+// before the splash screen finishes. Completing the switch to the main
+// WebContents while concealed must not call WasShown() or transition the main
+// WebContents back to VISIBLE.
+TEST_F(SplashScreenTest, ConcealedDuringVideoSplashDoesNotShowMainOnSwitch) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
+
+  Shell* shell = CreateShellWithSplashScreen();
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+  CallOnSplashScreenVideoStarted(shell);
+
+  // Simulate OS conceal while the video splash screen is still active.
+  platform_->SetIsVisible(false);
+  shell->web_contents()->WasHidden();
+  ASSERT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  CallLoadProgressChanged(shell, 1.0);
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  task_environment()->FastForwardBy(base::Milliseconds(1600));
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// User journey: A user launches Cobalt with video splash and
+// kHideMainPageDuringVideoSplashScreen enabled, and the main page finishes
+// loading before the 1500ms minimum splash duration elapses (remaining_delay >
+// 0). The main WebContents must transition to HIDDEN while waiting for the
+// timer (with is_hiding_main_page_for_splash() set) and return to VISIBLE when
+// the splash screen dismisses.
+TEST_F(SplashScreenTest, VideoSplashHidesMainWhileWaitingWhenFeatureEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
+
+  Shell* shell = CreateShellWithSplashScreen();
+  VisibilityChangeRecorder recorder(shell->web_contents());
+
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+  CallOnSplashScreenVideoStarted(shell);
+  task_environment()->FastForwardBy(base::Milliseconds(500));
+  CallLoadProgressChanged(shell, 1.0);
+
+  EXPECT_FALSE(HasSwitchedToMainFrame(shell));
+  EXPECT_TRUE(shell->is_hiding_main_page_for_splash());
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  task_environment()->FastForwardBy(base::Milliseconds(1100));
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  EXPECT_FALSE(shell->is_hiding_main_page_for_splash());
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_THAT(recorder.visibilities(),
+              testing::ElementsAre(Visibility::HIDDEN, Visibility::VISIBLE));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// User journey: The OS starts concealing Cobalt while a splash screen is still
+// active, leaving IsVisible() true until the renderer's conceal ACK arrives. If
+// the splash timer expires during that pending-conceal window, switching to the
+// main WebContents must not call WasShown() or mark the main page VISIBLE.
+TEST_F(SplashScreenTest, SwitchDuringPendingConcealDoesNotShowMain) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
+
+  Shell* shell = CreateShellWithSplashScreen();
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+  CallOnSplashScreenVideoStarted(shell);
+
+  // Simulate an in-flight conceal: IsVisible() is still true while waiting for
+  // the renderer's conceal ACK, and WasHidden() has already been dispatched.
+  platform_->SetIsVisible(true);
+  platform_->SetWaitingForConcealAckForTesting(shell->web_contents(), true);
+  shell->web_contents()->WasHidden();
+  ASSERT_TRUE(platform_->IsWaitingForConcealAck());
+  ASSERT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  CallLoadProgressChanged(shell, 1.0);
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  task_environment()->FastForwardBy(base::Milliseconds(1600));
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  EXPECT_FALSE(shell->is_hiding_main_page_for_splash());
+  EXPECT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  platform_->SetWaitingForConcealAckForTesting(shell->web_contents(), false);
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// User journey: An OS focus event arrives while the splash screen overlays the
+// main page. Shell::Focus() must direct focus to the splash WebContents rather
+// than falling through to web_contents_ (which would record pending_focus_ when
+// web_contents_ is hidden), whereas after dismissal Shell::Focus() falls
+// through normally to web_contents_.
+TEST_F(SplashScreenTest, FocusRedirectsToSplashWithoutSettingPendingFocus) {
+  Shell* shell = CreateShellWithSplashScreen();
+  CallLoadSplashScreenWebContents(shell);
+  CallOnSplashScreenLoadComplete(shell);
+
+  // Hide web_contents_ so falling through to the main-page branch in
+  // Shell::Focus() would observably set pending_focus_ to true.
+  shell->web_contents()->WasHidden();
+  ASSERT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  shell->Focus();
+  EXPECT_FALSE(shell->pending_focus());
+
+  // Dismiss the splash screen while concealed so web_contents_ stays hidden,
+  // then confirm Shell::Focus() now takes the main-page path.
+  platform_->SetIsVisible(false);
+  CallLoadProgressChanged(shell, 1.0);
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  task_environment()->FastForwardBy(base::Milliseconds(1600));
+  ASSERT_TRUE(HasSwitchedToMainFrame(shell));
+  ASSERT_EQ(shell->splash_screen_web_contents(), nullptr);
+  ASSERT_EQ(shell->web_contents()->GetVisibility(), Visibility::HIDDEN);
+
+  shell->Focus();
+  EXPECT_TRUE(shell->pending_focus());
 
   EXPECT_CALL(*platform_, DestroyShell(shell));
   EXPECT_CALL(*platform_, CleanUp(shell));

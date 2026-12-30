@@ -1379,8 +1379,14 @@ void Shell::RendererUnresponsive(
 }
 
 void Shell::ActivateContents(WebContents* contents) {
+  if (splash_screen_web_contents_ && contents == web_contents_.get()) {
+    // Keep focus on the splash screen while it overlays the main page.
+    return;
+  }
   if (!g_platform->IsWaitingForRevealAck()) {
-    contents->GetPrimaryMainFrame()->GetRenderWidgetHost()->Focus();
+    if (auto* rwh = contents->GetPrimaryMainFrame()->GetRenderWidgetHost()) {
+      rwh->Focus();
+    }
   }
 }
 
@@ -1516,6 +1522,13 @@ gfx::Size Shell::GetShellDefaultSize() {
 }
 
 void Shell::Focus() {
+  if (splash_screen_web_contents_) {
+    // Keep focus on the splash screen while it overlays the main page so input
+    // does not reach the obscured main WebContents. SwitchToMainWebContents()
+    // transfers focus to web_contents_ once the splash screen dismisses.
+    splash_screen_web_contents_->Focus();
+    return;
+  }
   // Aura silently ignores focus requests for hidden windows. If the shell is
   // not yet visible (e.g. during a rapid Reveal -> Focus sequence), we defer
   // the focus until the WebContents signals it has become visible.
@@ -1614,8 +1627,11 @@ void Shell::ScheduleSwitchToMainWebContents() {
           << "ms, remaining delay: " << remaining_delay.InMilliseconds()
           << "ms.";
   if (web_contents_) {
-    if (HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
-      // Send hidden event to WebApp if it's video-based splash screen.
+    if (!remaining_delay.is_zero() &&
+        HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
+      // Hide the main WebContents only while waiting for the remaining video
+      // splash duration so immediate switches avoid a 0ms hidden/visible cycle.
+      is_hiding_main_page_for_splash_ = true;
       web_contents_->WasHidden();
     }
     // If the minimum duration has already elapsed, the switch only waited for
@@ -1647,18 +1663,20 @@ void Shell::SwitchToMainWebContents(
   if (!has_switched_to_main_frame_) {
     VLOG(1) << "NativeSplash: Switching to main frame WebContents.";
     has_switched_to_main_frame_ = true;
+    is_hiding_main_page_for_splash_ = false;
     if (splash_screen_metrics_) {
       splash_screen_metrics_->OnSwitchedToMain(trigger);
     }
     if (web_contents_) {
       CHECK(GetPlatform());
       GetPlatform()->UpdateContents(this);
-      if (GetPlatform()->IsVisible() ||
-          HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
+      if (GetPlatform()->IsVisible() &&
+          !GetPlatform()->IsWaitingForConcealAck()) {
         web_contents_->WasShown();
-      }
-      if (web_contents()->GetRenderWidgetHostView()) {
-        web_contents()->GetRenderWidgetHostView()->Focus();
+        if (!GetPlatform()->IsWaitingForRevealAck() &&
+            web_contents()->GetRenderWidgetHostView()) {
+          web_contents()->GetRenderWidgetHostView()->Focus();
+        }
       }
     }
     splash_cache_reader_.reset();

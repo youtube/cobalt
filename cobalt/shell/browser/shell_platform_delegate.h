@@ -132,6 +132,7 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
   virtual void MainFrameCreated(Shell* shell);
   virtual void OnPageVisibilityVisible(Shell* shell);
   bool IsWaitingForRevealAck() const;
+  bool IsWaitingForConcealAck() const;
   void ClearWaitingForRevealAck();
 
   // Allows platforms to override the JavascriptDialogManager. By default

@@ -184,8 +184,9 @@ void ShellPlatformDelegate::OnConceal() {
   pending_conceal_web_contents_.clear();
   for (auto* shell : Shell::windows()) {
     // Show every WebContents again on the next reveal, which waits for a
-    // Reveal ACK from each. Include hidden ones, such as the main
-    // WebContents while the splash screen is up.
+    // Reveal ACK from each. Include hidden ones, such as a preloaded main
+    // WebContents before its first reveal or one hidden during a video splash
+    // screen.
     TrackWebContentsToReveal(shell->web_contents());
     // Wait for a Conceal ACK only from visible ones. A hidden one doesn't
     // change state, so it never sends one.
@@ -362,6 +363,10 @@ bool ShellPlatformDelegate::IsWaitingForRevealAck() const {
   // if it holds a stale 'false' value (e.g., if it was non-null but not yet
   // updated when queried).
   return waiting_for_reveal_ack_ || new_is_waiting;
+}
+
+bool ShellPlatformDelegate::IsWaitingForConcealAck() const {
+  return !pending_conceal_web_contents_.empty();
 }
 
 void ShellPlatformDelegate::ClearWaitingForRevealAck() {
