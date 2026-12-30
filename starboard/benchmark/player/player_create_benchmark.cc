@@ -31,17 +31,21 @@ void BM_PlayerCreate(::benchmark::State& state,
     return;
   }
 
+  SbWindow window = helper.GetWindow();
+  SbDecodeTargetGraphicsContextProvider* decoder_target_provider =
+      helper.GetDecoderTargetProvider();
+
   for (auto _ : state) {
     PlayerInitializationWaiter waiter;
     auto start_time = SbPlayerBenchmarkHelper::Clock::now();
 
     SbPlayer player =
-        SbPlayerCreate(helper.GetWindow(), &creation_param,
+        SbPlayerCreate(window, &creation_param,
                        SbPlayerBenchmarkHelper::DummyDeallocateSampleFunc,
                        SbPlayerBenchmarkHelper::DummyDecoderStatusFunc,
                        PlayerInitializationWaiter::PlayerStatusFunc,
                        PlayerInitializationWaiter::PlayerErrorFunc, &waiter,
-                       helper.GetDecoderTargetProvider());
+                       decoder_target_provider);
 
     if (!SbPlayerIsValid(player)) {
       state.SkipWithError("SbPlayerCreate failed");
@@ -75,17 +79,21 @@ void BM_PlayerCreateToInitialized(::benchmark::State& state,
     return;
   }
 
+  SbWindow window = helper.GetWindow();
+  SbDecodeTargetGraphicsContextProvider* decoder_target_provider =
+      helper.GetDecoderTargetProvider();
+
   for (auto _ : state) {
     PlayerInitializationWaiter waiter;
     auto start_time = SbPlayerBenchmarkHelper::Clock::now();
 
     SbPlayer player =
-        SbPlayerCreate(helper.GetWindow(), &creation_param,
+        SbPlayerCreate(window, &creation_param,
                        SbPlayerBenchmarkHelper::DummyDeallocateSampleFunc,
                        SbPlayerBenchmarkHelper::DummyDecoderStatusFunc,
                        PlayerInitializationWaiter::PlayerStatusFunc,
                        PlayerInitializationWaiter::PlayerErrorFunc, &waiter,
-                       helper.GetDecoderTargetProvider());
+                       decoder_target_provider);
 
     if (!SbPlayerIsValid(player)) {
       state.SkipWithError("SbPlayerCreate failed");

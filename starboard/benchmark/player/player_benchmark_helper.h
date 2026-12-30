@@ -114,9 +114,9 @@ class SbPlayerBenchmarkHelper {
 
   SbPlayer GetPlayer() const { return player_; }
 
-  SbWindow GetWindow() { return fake_graphics_context_provider_.window(); }
+  SbWindow GetWindow() { return EnsureGraphicsContextProvider().window(); }
   SbDecodeTargetGraphicsContextProvider* GetDecoderTargetProvider() {
-    return fake_graphics_context_provider_.decoder_target_provider();
+    return EnsureGraphicsContextProvider().decoder_target_provider();
   }
 
   // No-op sample/decoder callbacks that ignore their context, for benchmarks
@@ -145,6 +145,7 @@ class SbPlayerBenchmarkHelper {
                                   SbPlayerError error,
                                   const char* message);
 
+  FakeGraphicsContextProvider& EnsureGraphicsContextProvider();
   void ConfigureExperimentalFeaturesForCurrentThread() const;
   void Seek(int64_t seek_time_us);
   void WriteSamples(SbMediaType type);
@@ -153,7 +154,7 @@ class SbPlayerBenchmarkHelper {
   size_t FindVideoStartIndex(int64_t target_time_us);
 
   ThreadChecker thread_checker_;
-  FakeGraphicsContextProvider fake_graphics_context_provider_;
+  std::optional<FakeGraphicsContextProvider> fake_graphics_context_provider_;
 
   // Accessed only on |thread_checker_|.
   SbPlayer player_ = kSbPlayerInvalid;
