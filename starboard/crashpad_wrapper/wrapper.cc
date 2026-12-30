@@ -110,7 +110,8 @@ base::FilePath GetDatabasePath() {
   return base::FilePath(crashpad_directory_path.c_str());
 }
 
-bool InitializeCrashpadDatabase(const base::FilePath database_directory_path) {
+bool InitializeCrashpadDatabase(const base::FilePath database_directory_path,
+                                bool uploads_enabled) {
   std::unique_ptr<::crashpad::CrashReportDatabase> database =
       ::crashpad::CrashReportDatabase::Initialize(database_directory_path);
   if (!database) {
@@ -118,7 +119,7 @@ bool InitializeCrashpadDatabase(const base::FilePath database_directory_path) {
   }
 
   ::crashpad::Settings* settings = database->GetSettings();
-  settings->SetUploadsEnabled(true);
+  settings->SetUploadsEnabled(uploads_enabled);
   return true;
 }
 
@@ -220,11 +221,12 @@ void RecordStatus(CrashpadInstallationStatus status) {
 // copies the CA certificates before calling InstallCrashpadHandlerImpl().
 #if !defined(OS_ANDROID)
 void InstallCrashpadHandler(const std::string& ca_certificates_path) {
-  InstallCrashpadHandlerImpl(ca_certificates_path);
+  InstallCrashpadHandlerImpl(ca_certificates_path, /*uploads_enabled=*/true);
 }
 #endif  // !defined(OS_ANDROID)
 
-void InstallCrashpadHandlerImpl(const std::string& ca_certificates_path) {
+void InstallCrashpadHandlerImpl(const std::string& ca_certificates_path,
+                                bool uploads_enabled) {
   ::crashpad::CrashpadClient* client = GetCrashpadClient();
 
   const base::FilePath handler_path = GetPathToCrashpadHandlerBinary();
@@ -259,7 +261,7 @@ void InstallCrashpadHandlerImpl(const std::string& ca_certificates_path) {
   const std::map<std::string, std::string> platform_info = GetPlatformInfo();
   default_annotations.insert(platform_info.begin(), platform_info.end());
 
-  if (!InitializeCrashpadDatabase(database_directory_path)) {
+  if (!InitializeCrashpadDatabase(database_directory_path, uploads_enabled)) {
     LOG(ERROR) << "Failed to initialize Crashpad database";
     RecordStatus(
         CrashpadInstallationStatus::kFailedDatabaseInitializationFailed);

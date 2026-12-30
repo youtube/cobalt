@@ -61,16 +61,14 @@ void InstallCrashpadHandler(const std::string& ca_certificates_path) {
         ca_certificates_path, cache_directory_path.data(), GetInstallStamp());
   }
   if (!handler_ca_certificates_path) {
-    // TODO(b/571897340): Consider still starting the handler, with uploads
-    // disabled, so that it saves a minidump on the device without an unsafe
-    // upload. That needs the certificates resolved before the Crashpad
-    // database is initialized, and checks that database pruning works without
-    // uploads.
-    LOG(ERROR) << "Failed to copy the CA certificates, not installing the "
-                  "Crashpad handler";
+    // Keep minidumps on the device, but don't upload without the certificates.
+    LOG(ERROR) << "Failed to copy the CA certificates, installing the Crashpad "
+                  "handler with uploads disabled";
+    InstallCrashpadHandlerImpl("", /*uploads_enabled=*/false);
     return;
   }
-  InstallCrashpadHandlerImpl(handler_ca_certificates_path->value());
+  InstallCrashpadHandlerImpl(handler_ca_certificates_path->value(),
+                             /*uploads_enabled=*/true);
 }
 
 }  // namespace crashpad
