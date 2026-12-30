@@ -56,6 +56,15 @@ static_library("starboard_platform") {
   public_deps = [ "//starboard/android/shared:starboard_platform" ]
 }
 
+if (!use_evergreen) {
+  # The loader of non-Evergreen builds, which the Starboard library runs.
+  source_set("starboard_loader") {
+    sources = [ "starboard_loader.cc" ]
+
+    deps = [ "//starboard/common" ]
+  }
+}
+
 source_set("aosp_loader_glue") {
   sources = [
     "chromium_switches.h",
