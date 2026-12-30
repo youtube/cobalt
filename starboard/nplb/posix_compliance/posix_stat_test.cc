@@ -105,14 +105,23 @@ TEST_F(PosixStatTest, AllFieldsArePopulated) {
   ASSERT_EQ(stat(file_path_.c_str(), &statbuf), 0)
       << "stat failed: " << strerror(errno);
 
-  // Get parent directory info to compare device ID.
+  // Compare (st_dev, st_ino) against stat() through the symlink (same file)
+  // and ensure it differs from the parent directory. Do not require
+  // st_dev == parent_statbuf.st_dev: on overlayfs, directories report the
+  // overlay device while regular files may report a separate layer device.
+  struct stat symlink_statbuf;
+  ASSERT_EQ(stat(symlink_path_.c_str(), &symlink_statbuf), 0);
+
   struct stat parent_statbuf;
   ASSERT_EQ(stat(temp_dir_.path().c_str(), &parent_statbuf), 0);
 
   // Check device and inode numbers.
   EXPECT_GT(statbuf.st_dev, 0u);
-  EXPECT_EQ(statbuf.st_dev, parent_statbuf.st_dev);
+  EXPECT_EQ(statbuf.st_dev, symlink_statbuf.st_dev);
   EXPECT_GT(statbuf.st_ino, 0u);
+  EXPECT_EQ(statbuf.st_ino, symlink_statbuf.st_ino);
+  EXPECT_TRUE(statbuf.st_dev != parent_statbuf.st_dev ||
+              statbuf.st_ino != parent_statbuf.st_ino);
 
   // Check mode and permissions.
   EXPECT_TRUE(S_ISREG(statbuf.st_mode));
