@@ -67,6 +67,7 @@ static_library("signaling") {
     "//remoting/proto",
     "//third_party/libjingle_xmpp:rtc_xmllite",
     "//third_party/webrtc_overrides:webrtc_component",
+    "//third_party/webrtc_overrides:webrtc_peerconnection_deps",
   ]
 
   deps = [
