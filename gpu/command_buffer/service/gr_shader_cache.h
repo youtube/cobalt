@@ -177,6 +177,10 @@ class RASTER_EXPORT GrShaderCache
   // FlushPendingDiskWrites() instead of writing them immediately. Set from
   // kCobaltGpuShaderDiskCache when the cache is created.
   const bool defer_disk_writes_;
+  // Whether foreground PurgeMemory() preserves unread disk-preloaded entries.
+  // Enabled when defer_disk_writes_ is true and the startup preload entry cap
+  // is positive.
+  const bool preserve_unread_on_foreground_purge_;
 #endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
         // BUILDFLAG(IS_STARBOARD))
   const bool enable_vk_pipeline_cache_;

@@ -49,6 +49,9 @@ GrShaderCache::GrShaderCache(size_t max_cache_size_bytes, Client* client)
 #if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
       defer_disk_writes_(
           base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache)),
+      preserve_unread_on_foreground_purge_(
+          defer_disk_writes_ &&
+          features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get() > 0),
 #endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
         // BUILDFLAG(IS_STARBOARD))
       enable_vk_pipeline_cache_(
@@ -193,9 +196,6 @@ void GrShaderCache::CacheClientIdOnDisk(int32_t client_id) {
 void GrShaderCache::PurgeMemory(
     base::MemoryPressureListener::MemoryPressureLevel memory_pressure_level,
     bool is_backgrounded) {
-  const bool preserve_unread =
-      defer_disk_writes_ && !is_backgrounded &&
-      features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get() > 0;
   base::AutoLock auto_lock(lock_);
   size_t original_limit = cache_size_limit_;
 
@@ -206,7 +206,7 @@ void GrShaderCache::PurgeMemory(
   if (defer_disk_writes_ && curr_size_bytes_ > cache_size_limit_) {
     FlushPendingDiskWritesLocked();
   }
-  if (preserve_unread) {
+  if (preserve_unread_on_foreground_purge_ && !is_backgrounded) {
     // While foreground, keep unread disk-preloaded entries until first read or
     // background purge so early memory-pressure signals cannot permanently
     // discard the one-shot disk preload. Already-read and newly-stored entries
