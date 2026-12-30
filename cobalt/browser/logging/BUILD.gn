@@ -1,0 +1,68 @@
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/buildflag_header.gni")
+
+_enable_linker_wrappers = is_starboard && !is_apple && !is_win
+
+if (_enable_linker_wrappers) {
+  buildflag_header("buildflags") {
+    header = "buildflags.h"
+    flags = [ "COBALT_LOG_COLLECTOR_HERMETIC_LIBC=$is_cobalt_hermetic_build" ]
+  }
+
+  config("log_wrapper_config") {
+    ldflags = [
+      "-Wl,--wrap=SbLog",
+      "-Wl,--wrap=SbLogFormat",
+      "-Wl,--wrap=writev",
+    ]
+  }
+}
+
+source_set("logging") {
+  sources = [
+    "cobalt_log_collector.cc",
+    "cobalt_log_collector.h",
+  ]
+
+  public_deps = [ "//base" ]
+
+  if (_enable_linker_wrappers) {
+    sources += [ "cobalt_log_wrappers.cc" ]
+    deps = [ "//starboard:starboard_headers_only" ]
+    all_dependent_configs = [ ":log_wrapper_config" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "cobalt_log_collector_unittest.cc" ]
+
+  deps = [
+    ":logging",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+  ]
+
+  if (_enable_linker_wrappers) {
+    sources += [ "cobalt_log_wrappers_unittest.cc" ]
+    deps += [
+      ":buildflags",
+      "//starboard:starboard_headers_only",
+    ]
+  }
+}
