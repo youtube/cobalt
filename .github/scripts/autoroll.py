@@ -31,7 +31,10 @@ def main():
       nargs='+',
       help='Never roll source commits that only change files matching these '
       'paths or glob patterns.')
+  p.add_argument('-v', '--verbose', action='store_true')
   args = p.parse_args()
+
+  lib.VERBOSE = args.verbose
 
   target_start = lib.get_start_sha(args.target_branch, args.autoroll_file)
   autoroll_start = lib.get_start_sha('HEAD', args.autoroll_file)
