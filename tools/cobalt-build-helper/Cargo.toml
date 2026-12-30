@@ -1,0 +1,13 @@
+[package]
+name = "cobalt-build-helper"
+version = "0.1.0"
+edition = "2021"
+description = "Helper CLI for the Build Cobalt APK (27.lts.30) GitHub Actions workflow"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true

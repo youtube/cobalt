@@ -97,6 +97,21 @@ jobs:
       - name: Record Start Time
         run: echo "START_TIME=$(date +%s)" >> "$GITHUB_ENV"
 
+      - name: Checkout Cobalt Helper Source
+        uses: actions/checkout@v4
+        with:
+          path: .helper-repo
+          sparse-checkout: tools/cobalt-build-helper
+          sparse-checkout-cone-mode: true
+
+      - name: Restore Helper Binary Cache
+        id: helper-cache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .helper-bin
+          key: cobalt-helper-bin-${{ runner.os }}-${{ hashFiles('.helper-repo/tools/cobalt-build-helper/Cargo.toml', '.helper-repo/tools/cobalt-build-helper/src/**') }}
+
       - name: Free Disk Space (Host Runner)
         run: |
           echo "Before cleanup:"
@@ -138,19 +153,17 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
-          sudo tee /usr/local/bin/retry >/dev/null <<'SH'
-          #!/usr/bin/env bash
-          set -u
-          attempts="${1:?attempts}"; delay="${2:?delay}"; shift 2
-          for i in $(seq 1 "$attempts"); do
-            "$@" && exit 0
-            rc=$?
-            if [ "$i" -eq "$attempts" ]; then exit "$rc"; fi
-            echo "retry ${i}/${attempts} failed (rc=${rc}); sleeping ${delay}s..." >&2
-            sleep "$delay"
-          done
-          SH
-          sudo chmod +x /usr/local/bin/retry
+          apt_retry() {
+            local attempts="${1:?attempts}" delay="${2:?delay}" rc=0
+            shift 2
+            for i in $(seq 1 "$attempts"); do
+              "$@" && return 0
+              rc=$?
+              if [ "$i" -eq "$attempts" ]; then return "$rc"; fi
+              echo "retry ${i}/${attempts} failed (rc=${rc}); sleeping ${delay}s..." >&2
+              sleep "$delay"
+            done
+          }
 
           export DEBIAN_FRONTEND=noninteractive
           EXTRA_PKGS=()
@@ -159,9 +172,9 @@ jobs:
             EXTRA_PKGS+=(gcc-multilib g++-multilib libc6:i386 libstdc++6:i386 libgcc-s1:i386)
           fi
 
-          retry 3 5 sudo apt-get update -qq
-          retry 3 5 sudo apt-get install -qq -y --no-install-recommends \
-            ca-certificates curl git gnupg python3 python3-setuptools python3-pil python-is-python3 \
+          apt_retry 3 5 sudo apt-get update -qq
+          apt_retry 3 5 sudo apt-get install -qq -y --no-install-recommends \
+            ca-certificates curl git gnupg python3 python3-setuptools python-is-python3 \
             unzip zip wget xz-utils zstd pkg-config build-essential \
             gperf bison flex \
             ninja-build openjdk-17-jdk-headless ccache \
@@ -176,6 +189,32 @@ jobs:
           fi
 
           mkdir -p "$CCACHE_DIR"
+
+      - name: Install & Build Cobalt Build Helper (Rust)
+        run: |
+          set -euo pipefail
+          mkdir -p .helper-bin
+          if [ ! -x ".helper-bin/cobalt-build-helper" ]; then
+            if ! command -v cargo >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain stable
+              export PATH="$HOME/.cargo/bin:$PATH"
+            fi
+            cargo build --release --manifest-path .helper-repo/tools/cobalt-build-helper/Cargo.toml
+            cp .helper-repo/tools/cobalt-build-helper/target/release/cobalt-build-helper .helper-bin/cobalt-build-helper
+          else
+            echo "====> Reusing cached cobalt-build-helper binary"
+          fi
+          sudo install -m 0755 .helper-bin/cobalt-build-helper /usr/local/bin/cobalt-build-helper
+          sudo ln -sf /usr/local/bin/cobalt-build-helper /usr/local/bin/retry
+
+      - name: Save Helper Binary Cache
+        if: steps.helper-cache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: .helper-bin
+          key: cobalt-helper-bin-${{ runner.os }}-${{ hashFiles('.helper-repo/tools/cobalt-build-helper/Cargo.toml', '.helper-repo/tools/cobalt-build-helper/src/**') }}
 
       - name: Configure Git
         run: |
@@ -303,7 +342,7 @@ jobs:
           retry 3 10 gclient sync --no-history --jobs="$JOBS"
 
       - name: Normalize Source mtimes for Incremental Build
-        run: find src \( -path src/out -o -name .git \) -prune -o -type f -exec touch -h -t 202601010000 {} +
+        run: cobalt-build-helper normalize-mtimes src
 
       - name: Apply Fork Overlay (optional)
         id: overlay
@@ -359,187 +398,10 @@ jobs:
           API_URL: ${{ github.api_url }}
           REPO: ${{ github.repository }}
           REF: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          cd src
-          ASSETS=(
-            branding/tizentube-icon.png
-            cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png
-          )
-          for asset in "${ASSETS[@]}"; do
-            (
-              mkdir -p "$(dirname "$asset")"
-              URL="${API_URL}/repos/${REPO}/contents/${asset}?ref=${REF}"
-              TMP="$(mktemp)"
-              if curl -fsSL --retry 3 -H 'Accept: application/vnd.github.raw' -H "Authorization: Bearer ${GH_TOKEN}" "$URL" -o "$TMP" 2>/dev/null; then
-                if [ ! -f "$asset" ] || ! cmp -s "$TMP" "$asset"; then
-                  mv "$TMP" "$asset"
-                else
-                  rm -f "$TMP"
-                fi
-              else
-                rm -f "$TMP"
-                echo "Optional branding asset not present in repository: ${asset}"
-              fi
-            ) &
-          done
-          wait
-
-          python3 - <<'PY'
-          import io
-          from pathlib import Path
-          from PIL import Image
-
-          def write_if_changed(target: Path, data: bytes) -> None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.is_file() or target.read_bytes() != data:
-              target.write_bytes(data)
-
-          banner = Path("cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png")
-          if not banner.is_file() or banner.stat().st_size == 0:
-            buf = io.BytesIO()
-            Image.new("RGBA", (320, 180), (0, 0, 0, 0)).save(buf, "PNG")
-            write_if_changed(banner, buf.getvalue())
-
-          source = Path("branding/tizentube-icon.png")
-          if source.is_file():
-            root = Path("cobalt/shell/android/java/res")
-            with Image.open(source) as img:
-              rgba = img.convert("RGBA")
-              for d, size in {
-                "mipmap-mdpi": 48,
-                "mipmap-hdpi": 72,
-                "mipmap-xhdpi": 96,
-                "mipmap-xxhdpi": 144,
-                "mipmap-xxxhdpi": 192,
-              }.items():
-                buf = io.BytesIO()
-                rgba.resize((size, size), Image.LANCZOS).save(buf, "PNG")
-                write_if_changed(root / d / "ic_app.png", buf.getvalue())
-          PY
+        run: cobalt-build-helper branding --src-dir src
 
       - name: Patch Application Label, Resources, CSP & Userscript
-        run: |
-          set -euo pipefail
-          cd src
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          # 1) Application Label
-          manifest = Path("cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2")
-          if manifest.is_file():
-            text = manifest.read_text(encoding="utf-8")
-            old = "{% block application_label %}Cobalt Shell{% endblock %}"
-            new = "{% block application_label %}TizenTube{% endblock %}"
-            if new in text:
-              print("Application label already TizenTube")
-            elif old in text:
-              manifest.write_text(text.replace(old, new, 1), encoding="utf-8")
-              print("Patched application label: Cobalt Shell -> TizenTube")
-            else:
-              print("::warning::application_label anchor not found; leaving unchanged")
-          else:
-            print("Manifest template not found; leaving application label unchanged")
-
-          # 2) Resource List
-          build_gn = Path("cobalt/shell/android/BUILD.gn")
-          if build_gn.is_file():
-            text = build_gn.read_text(encoding="utf-8")
-            anchor = '    "java/res/values/colors.xml",\n'
-            branding = [
-              "java/res/drawable-xhdpi/app_banner.png",
-              "java/res/mipmap-hdpi/ic_app.png",
-              "java/res/mipmap-mdpi/ic_app.png",
-              "java/res/mipmap-xhdpi/ic_app.png",
-              "java/res/mipmap-xxhdpi/ic_app.png",
-              "java/res/mipmap-xxxhdpi/ic_app.png",
-            ]
-            missing = [e for e in branding if (build_gn.parent / e).is_file() and f'"{e}"' not in text]
-            if missing:
-              if anchor in text:
-                build_gn.write_text(
-                  text.replace(anchor, "".join(f'    "{e}",\n' for e in missing) + anchor, 1),
-                  encoding="utf-8",
-                )
-              else:
-                print("::warning::BUILD.gn anchor not found; branding resources not added")
-
-          # 3) CSP Allowlist
-          allow_domains = [
-            "sponsorblock.inf.re",
-            "sponsor.ajay.app",
-            "dearrow-thumb.ajay.app",
-            "cdn.jsdelivr.net",
-          ]
-          for candidate in (
-            "third_party/blink/renderer/core/frame/csp/content_security_policy.cc",
-            "cobalt/csp/directive_list.cc",
-          ):
-            p = Path(candidate)
-            if not p.is_file():
-              continue
-            text = p.read_text(encoding="utf-8")
-            missing = [d for d in allow_domains if f'"{d}"' not in text]
-            if missing:
-              pos = text.find("ContentSecurityPolicy::AllowFromSource(")
-              if pos == -1:
-                pos = text.find("AllowFromSource(")
-              if pos != -1:
-                bp = text.find("{", pos)
-                if bp != -1:
-                  block = (
-                    "\n  static const char* const kAllowList[] = {\n"
-                    + "\n".join(f'    "{d}",' for d in missing)
-                    + "\n  };\n  for (const char* host : kAllowList) { if (url.Host() == host) return true; }\n"
-                  )
-                  p.write_text(text[:bp + 1] + block + text[bp + 1:], encoding="utf-8")
-            break
-
-          # 4) Userscript Injection
-          userscript_url = "https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js"
-          for candidate in (
-            "third_party/blink/renderer/core/dom/document.cc",
-            "cobalt/dom/document.cc",
-          ):
-            p = Path(candidate)
-            if not p.is_file():
-              continue
-            text = p.read_text(encoding="utf-8")
-            if "tizentube-userscript" in text:
-              break
-            for fn in ("Document::ImplicitClose()", "DispatchOnLoadEvent()"):
-              pos = text.find(fn)
-              if pos != -1:
-                bp = text.find("{", pos)
-                if bp != -1:
-                  snippet = (
-                    f'\n  if (!getElementById(AtomicString("tizentube-userscript"))) {{ '
-                    f'Element* script_el = CreateRawElement(html_names::kScriptTag); '
-                    f'script_el->setAttribute(html_names::kIdAttr, AtomicString("tizentube-userscript")); '
-                    f'script_el->setAttribute(html_names::kAsyncAttr, AtomicString("true")); '
-                    f'script_el->setAttribute(html_names::kSrcAttr, AtomicString("{userscript_url}")); '
-                    f'if (head()) {{ head()->AppendChild(script_el); }} }}\n'
-                  )
-                  p.write_text(text[:bp + 1] + snippet + text[bp + 1:], encoding="utf-8")
-                  break
-            break
-          PY
-
-          # Prevent auto-resume iterations from needlessly running gn gen / recompiling deterministic patches.
-          for f in \
-            cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2 \
-            cobalt/shell/android/BUILD.gn \
-            cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
-            cobalt/shell/android/java/res/mipmap-*/ic_app.png \
-            third_party/blink/renderer/core/frame/csp/content_security_policy.cc \
-            cobalt/csp/directive_list.cc \
-            third_party/blink/renderer/core/dom/document.cc \
-            cobalt/dom/document.cc; do
-            if [ -e "$f" ]; then
-              touch -h -t 202601010000 "$f"
-            fi
-          done
+        run: cobalt-build-helper patch --src-dir src
 
       # Save key includes -iter<N> because GitHub Actions caches are write-once;
       # restore-keys omit -iter<N> (trailing '-') so auto-resume restores the newest cache.
@@ -594,108 +456,8 @@ jobs:
           ccache -M "${CCACHE_MAXSIZE}"
           ccache -z || true
 
-          python3 - "${OUT_DIR}" "${PLATFORM}" "${BUILD_TYPE}" "${FAST_BUILD}" "${LEAN_BUILD}" "${OPTIMIZE_FOR_SIZE}" "${MEM_GB}" <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "cobalt/build")
-          from gn import write_build_args
-
-          out_dir = Path(sys.argv[1])
-          platform, build_type = sys.argv[2], sys.argv[3]
-          fast_build = sys.argv[4] == "true"
-          lean_build = sys.argv[5] == "true"
-          optimize_for_size = sys.argv[6] == "true"
-          mem_gb = int(sys.argv[7])
-
-          tmp_args = out_dir / "args.gn.new"
-          dst_args = out_dir / "args.gn"
-          write_build_args(
-              str(tmp_args),
-              f"cobalt/build/configs/{platform}/args.gn",
-              build_type,
-              use_rbe=False,
-              use_coverage=False,
-              use_sccache=False,
-          )
-
-          overrides = {
-              "v8_enable_webassembly": "false" if lean_build else "true",
-              "cc_wrapper": '"ccache"',
-          }
-
-          # Fast build: minimize compile/link time and RAM while keeping runtime features intact.
-          if fast_build:
-            overrides.update({
-                "symbol_level": "0",
-                "blink_symbol_level": "0",
-                "v8_symbol_level": "0",
-                "use_debug_fission": "false",
-                "strip_debug_info": "true",
-                "enable_resource_allowlist_generation": "false",
-                "is_component_build": "false",
-                "use_thin_lto": "false",
-                "is_cfi": "false",
-                "treat_warnings_as_errors": "false",
-                "fatal_linker_warnings": "false",
-                "android_static_analysis": '"off"',
-                "use_ml_inliner": "false",
-                "concurrent_links": "1",
-            })
-
-          # 32-bit ARM guard: avoid linker OOM on runners with < 24 GB RAM even when fast_build=false.
-          if platform == "android-arm" and mem_gb < 24:
-            overrides["concurrent_links"] = "1"
-
-          # Lean build: disable unused runtime subsystems while preserving i18n & media codecs.
-          # Note: v8_enable_webassembly=false can break YouTube/TizenTube features that rely on Wasm; test before using in prod.
-          if lean_build and build_type != "devel":
-            overrides.update({
-                "enable_nacl": "false",
-                "v8_enable_debugging_features": "false",
-            })
-
-          # Size optimization: smaller APK/native .so (pair with fast_build=false to keep ThinLTO).
-          if optimize_for_size:
-            overrides.update({
-                "optimize_for_size": "true",
-                "symbol_level": "0",
-                "blink_symbol_level": "0",
-                "v8_symbol_level": "0",
-                "use_debug_fission": "false",
-                "strip_debug_info": "true",
-                "enable_resource_allowlist_generation": "false",
-                "exclude_unwind_tables": "true",
-                "enable_profiling": "false",
-                "v8_enable_debugging_features": "false",
-            })
-
-          lines = tmp_args.read_text(encoding="utf-8").splitlines()
-          updated = []
-          seen = set()
-          for line in lines:
-            stripped = line.strip()
-            key = stripped.split("=", 1)[0].strip() if ("=" in stripped and not stripped.startswith("#")) else None
-            if key in overrides:
-              if key not in seen:
-                updated.append(f"{key} = {overrides[key]}")
-                seen.add(key)
-            else:
-              updated.append(line)
-          for key, val in overrides.items():
-            if key not in seen:
-              updated.append(f"{key} = {val}")
-
-          desired = "\n".join(updated) + "\n"
-          tmp_args.unlink(missing_ok=True)
-
-          print("====> Effective GN overrides:")
-          for key, val in overrides.items():
-            print(f"  {key} = {val}")
-
-          if not dst_args.is_file() or dst_args.read_text(encoding="utf-8") != desired:
-            dst_args.write_text(desired, encoding="utf-8")
-            (out_dir / ".needs_gn_gen").touch()
-          PY
+          cobalt-build-helper gn-args \
+            "${OUT_DIR}" "${PLATFORM}" "${BUILD_TYPE}" "${FAST_BUILD}" "${LEAN_BUILD}" "${OPTIMIZE_FOR_SIZE}" "${MEM_GB}"
 
           if [ -f "${OUT_DIR}/.needs_gn_gen" ] || [ ! -f "${OUT_DIR}/build.ninja" ]; then
             rm -f "${OUT_DIR}/.needs_gn_gen"
@@ -705,19 +467,7 @@ jobs:
           fi
 
           NPROC=$(nproc)
-          MAX_BY_MEM=$(( MEM_GB / 2 ))
-          [ "$MAX_BY_MEM" -lt 2 ] && MAX_BY_MEM=2
-          if [ "${FAST_BUILD}" = "true" ]; then
-            JOBS=$(( NPROC < MAX_BY_MEM ? NPROC : MAX_BY_MEM ))
-          else
-            CAP=$(( MEM_GB >= 14 ? 4 : 3 ))
-            JOBS=$(( NPROC < CAP ? NPROC : CAP ))
-          fi
-
-          NINJA_TIMEOUT_M=$(( TIMEOUT_MINUTES - 30 ))
-          if [ "${NINJA_TIMEOUT_M}" -lt 30 ]; then
-            NINJA_TIMEOUT_M=30
-          fi
+          eval "$(cobalt-build-helper build-plan "${MEM_GB}" "${NPROC}" "${FAST_BUILD}" "${TIMEOUT_MINUTES}")"
 
           echo "====> Compiling with -j${JOBS} of ${NPROC} (mem=${MEM_GB}GB, timeout=${NINJA_TIMEOUT_M}m, fast_build=${FAST_BUILD}, lean_build=${LEAN_BUILD}, optimize_for_size=${OPTIMIZE_FOR_SIZE})..."
           set +e
@@ -826,18 +576,7 @@ jobs:
         env:
           PLATFORM: ${{ inputs.platform }}
           BUILD_TYPE: ${{ inputs.build_type }}
-        run: |
-          set -euo pipefail
-          SRC="src/out/${PLATFORM}_${BUILD_TYPE}"
-          DST="out-cache/${PLATFORM}_${BUILD_TYPE}"
-          if [ -d "$SRC" ]; then
-            rm -rf "$SRC/ninja.log" "$SRC/stale_args.gn" "$SRC/.needs_gn_gen" "$SRC/apks" "$SRC/lib.unstripped" "$SRC/exe.unstripped"
-            find "$SRC" -type f -name "*.map" -delete || true
-            rm -rf "$DST"
-            mkdir -p "$(dirname "$DST")"
-            mv "$SRC" "$DST"
-            echo "Moved $SRC to $DST ($(du -sh "$DST" | cut -f1))"
-          fi
+        run: cobalt-build-helper clean-out-cache "src/out/${PLATFORM}_${BUILD_TYPE}" "out-cache/${PLATFORM}_${BUILD_TYPE}"
 
       - name: Save out-cache
         if: always() && steps.build.outcome != 'skipped' && env.NINJA_EXIT_CODE == '124'
@@ -870,45 +609,4 @@ jobs:
           CURRENT_ITER: ${{ inputs.run_iteration }}
           REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          END_TIME=$(date +%s)
-          DURATION=$((END_TIME - START_TIME))
-          echo "Total elapsed time: ${DURATION}s (NINJA_EXIT_CODE=${NINJA_EXIT_CODE:-unset})"
-          if [ "${NINJA_EXIT_CODE:-}" != "124" ]; then
-            echo "Build did not stop due to safety timeout; halting without auto-resume."
-            exit 0
-          fi
-          ITERATION="${CURRENT_ITER:-1}"
-          NEXT_ITERATION=$((ITERATION + 1))
-          echo "Current iteration: ${ITERATION}, Next iteration: ${NEXT_ITERATION}"
-          if [ "${ITERATION}" -ge 5 ]; then
-            echo "::error::Maximum auto-resume limit (5 iterations) reached. Halting to prevent infinite loop."
-            exit 1
-          fi
-          echo "====> Safety timeout reached before completion. Dispatching iteration ${NEXT_ITERATION} with saved caches..."
-          GH_ARGS=(
-            workflow run android_27.lts.yaml
-            --repo "${REPO}"
-            --ref "${REF_NAME}"
-            -f "platform=${PLATFORM}"
-            -f "build_type=${BUILD_TYPE}"
-            -f "fast_build=${FAST_BUILD}"
-            -f "lean_build=${LEAN_BUILD}"
-            -f "optimize_for_size=${OPTIMIZE_FOR_SIZE}"
-            -f "run_iteration=${NEXT_ITERATION}"
-          )
-          if [ -n "${RUNNER_LABEL}" ]; then
-            GH_ARGS+=(-f "runner_label=${RUNNER_LABEL}")
-          fi
-          if [ -n "${TIMEOUT_MINUTES}" ]; then
-            GH_ARGS+=(-f "timeout_minutes=${TIMEOUT_MINUTES}")
-          fi
-          if [ -n "${FORK_REF}" ]; then
-            GH_ARGS+=(-f "source_ref=${FORK_REF}")
-          fi
-          if command -v retry >/dev/null 2>&1; then
-            retry 3 5 gh "${GH_ARGS[@]}"
-          else
-            gh "${GH_ARGS[@]}"
-          fi
+        run: cobalt-build-helper auto-resume
