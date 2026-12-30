@@ -67,20 +67,8 @@ runs:
       if: inputs.upload_on_host_test_artifacts == 'true' || inputs.upload_on_device_test_artifacts == 'true'
       env:
         TEST_TARGETS_JSON_FILE: ${{ inputs.test_targets_json_file }}
-      run: |
-        set -x
-        cd cobalt/src
-        json_file="${TEST_TARGETS_JSON_FILE}"
-
-        # This includes both gtest and junit since both will be archived as though they were on-host tests.
-        host_targets=$(jq -cr '[.[] | select(.target != null and .runs_on == "host" and (.test_type == "gtest" or .test_type == "junit")) | .target] | join(",")' "${json_file}")
-        echo "host_targets=${host_targets}" >> "${GITHUB_OUTPUT}"
-
-        device_gtest_targets=$(jq -cr '[.[] | select(.target != null and .runs_on == "device" and .test_type == "gtest" and (.target | contains("browsertests") | not)) | .target] | join(",")' "${json_file}")
-        echo "device_gtest_targets=${device_gtest_targets}" >> "${GITHUB_OUTPUT}"
-
-        browser_web_targets=$(jq -cr '[.[] | select(.target != null and (.test_type == "browsertest" or .test_type == "webtest" or (.target | contains("browsertests")))) | .target] | join(",")' "${json_file}")
-        echo "browser_web_targets=${browser_web_targets}" >> "${GITHUB_OUTPUT}"
+      working-directory: cobalt/src
+      run: python3 "${GITHUB_WORKSPACE}/.github/actions/upload_test_artifacts/parse_test_targets.py" "${TEST_TARGETS_JSON_FILE}"
       shell: bash
 
     - name: Copy Runnables to Artifacts

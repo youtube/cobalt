@@ -21,20 +21,5 @@ runs:
     - name: Merge Artifacts Across Attempts
       env:
         DEST_PATH: ${{ inputs.path }}
-      run: |
-        set -euxo pipefail
-        shopt -s globstar nullglob
-        mkdir -p "${DEST_PATH}"
-        if [ -d raw_artifacts ]; then
-          for (( attempt=1; attempt<=GITHUB_RUN_ATTEMPT; attempt++ )); do
-            for dir in raw_artifacts/*_"${attempt}"; do
-              for xml in "${dir}"/**/*.xml; do
-                rel_xml="${xml#"${dir}/"}"
-                rm -f "${DEST_PATH}/${rel_xml%.xml}.crash"
-              done
-              cp -r "${dir}/." "${DEST_PATH}/"
-            done
-          done
-          rm -rf raw_artifacts
-        fi
+      run: python3 "${GITHUB_WORKSPACE}/.github/actions/download_test_results/merge_artifacts.py"
       shell: bash
