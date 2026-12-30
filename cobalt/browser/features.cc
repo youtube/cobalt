@@ -323,6 +323,10 @@ BASE_FEATURE_PARAM(std::string,
                    &kCobaltLegacyRollbackRecord,
                    "CobaltLegacyRollbackRecord_extra_key_suffixes",
                    "");
+
+BASE_FEATURE(kCobaltUpdaterCupSigning,
+             "CobaltUpdaterCupSigning",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_STARBOARD)
 
 }  // namespace features

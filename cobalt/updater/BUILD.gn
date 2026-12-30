@@ -34,6 +34,7 @@ static_library("updater") {
 
   deps = [
     "//base",
+    "//cobalt/browser:features",
     "//components/crx_file",
     "//components/prefs",
     "//components/services/unzip:in_process",
@@ -93,11 +94,11 @@ if (use_evergreen) {
       "//starboard:starboard_headers_only",
       "//starboard/common",
       "//third_party/musl:headers",
-      "//ui/ozone/platform/starboard:starboard",
+      "//ui/ozone/platform/starboard",
     ]
     data_deps = [
       "//cobalt/shell:pak",
-      "//tools/v8_context_snapshot:v8_context_snapshot",
+      "//tools/v8_context_snapshot",
     ]
   }
 }
