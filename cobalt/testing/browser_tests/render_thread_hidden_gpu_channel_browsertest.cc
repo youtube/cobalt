@@ -143,17 +143,8 @@ class RenderThreadHiddenGpuChannelBrowserTestBase
   }
 };
 
-class RenderThreadHiddenGpuChannelBrowserTest
-    : public RenderThreadHiddenGpuChannelBrowserTestBase {
- public:
-  RenderThreadHiddenGpuChannelBrowserTest() {
-    feature_list_.InitAndEnableFeature(
-        features::kCobaltSkipSyncGpuChannelWhenHidden);
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
+using RenderThreadHiddenGpuChannelBrowserTest =
+    RenderThreadHiddenGpuChannelBrowserTestBase;
 
 IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelBrowserTest,
                        SkipsSyncGpuChannelWhenHiddenAndRecoversOnShow) {
@@ -248,11 +239,20 @@ IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelBrowserTest,
   EXPECT_NE(resumed_context_provider, nullptr);
 }
 
-using RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest =
-    RenderThreadHiddenGpuChannelBrowserTestBase;
+class RenderThreadHiddenGpuChannelDisabledBrowserTest
+    : public RenderThreadHiddenGpuChannelBrowserTestBase {
+ public:
+  RenderThreadHiddenGpuChannelDisabledBrowserTest() {
+    feature_list_.InitAndDisableFeature(
+        features::kCobaltSkipSyncGpuChannelWhenHidden);
+  }
 
-IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest,
-                       DisabledByDefaultRestoresSyncChannelWhileHidden) {
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelDisabledBrowserTest,
+                       DisabledRestoresSyncChannelWhileHidden) {
   ASSERT_TRUE(
       content::NavigateToURL(shell()->web_contents(), GURL("about:blank")));
 
