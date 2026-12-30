@@ -281,7 +281,6 @@ def create_archive(
           for l in raw_lines
           if l.endswith('.so') and not _is_staged_evergreen_app_so(l)
       }
-      has_uncompressed_so = bool(root_so_names)
 
       for line in raw_lines:
         if any(line.startswith(path) for path in exclude_dirs):
@@ -294,9 +293,11 @@ def create_archive(
           continue
 
         # Skip redundant compressed libraries if uncompressed .so is included.
-        if has_uncompressed_so and (line.endswith('.lz4') or
-                                    line.endswith('.zst')):
-          continue
+        if line.endswith('.lz4') or line.endswith('.zst'):
+          libname = os.path.basename(os.path.splitext(line)[0])
+          libname_so = f'{libname}.so'
+          if libname_so in root_so_names:
+            continue
 
         # Skip duplicate shared library staged under app/ when the same .so is
         # already present at the root for elf_loader_sandbox. Keep cobalt_loader

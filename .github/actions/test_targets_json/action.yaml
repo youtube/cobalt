@@ -58,7 +58,7 @@ outputs:
     description: The matched test targets in a JSON array.
     value: '${{ steps.parse-json.outputs.test_targets_json }}'
   test_target_configs_json:
-    description: The matched test targets in a JSON array preserving per-target config such as test_attempts and required.
+    description: The matched test targets in a JSON array preserving per-target config such as shards, test_attempts, and required.
     value: '${{ steps.parse-json.outputs.test_target_configs_json }}'
   test_executables_json:
     description: The matched test executables in a JSON array.

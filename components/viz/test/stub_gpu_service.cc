@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "build/build_config.h"
 #include "components/persistent_cache/pending_backend.h"
 
 namespace viz {
@@ -64,6 +65,7 @@ void StubGpuService::CreateVideoEncodeAcceleratorProvider(
     mojo::PendingReceiver<media::mojom::VideoEncodeAcceleratorProvider>
         receiver) {}
 
+#if !BUILDFLAG(IS_COBALT)
 void StubGpuService::BindWebNNContextProvider(
     mojo::PendingReceiver<webnn::mojom::WebNNContextProvider> receiver,
     int32_t client_id,
@@ -72,6 +74,7 @@ void StubGpuService::BindWebNNContextProvider(
 
 void StubGpuService::BindWebNNServiceIntrospection(
     mojo::PendingReceiver<webnn::mojom::WebNNServiceIntrospection> receiver) {}
+#endif  // !BUILDFLAG(IS_COBALT)
 
 void StubGpuService::GetVideoMemoryUsageStats(
     GetVideoMemoryUsageStatsCallback callback) {}

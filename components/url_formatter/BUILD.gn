@@ -46,6 +46,15 @@ static_library("url_formatter") {
     "//url",
   ]
 
+  if (is_cobalt) {
+    deps -= [
+      "//components/url_formatter/spoof_checks/common_words:common",
+      "//components/url_formatter/spoof_checks/common_words:common_words_dafsa",
+      "//components/url_formatter/spoof_checks/top_domains:common",
+      "//components/url_formatter/spoof_checks/top_domains:generate_top_domains_trie",
+    ]
+  }
+
   public_deps = [ "//third_party/icu" ]
 
   if (is_robolectric) {
