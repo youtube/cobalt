@@ -348,6 +348,130 @@ TEST(VideoFrameTrackerTest, ReleaseTrackingBoundsReleaseHistoryToCapacity) {
   EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
 }
 
+TEST(VideoFrameTrackerTest, AmbiguousFirstRenderDoesNotConsumeEarlierReleases) {
+  for (int64_t render_ns : {0, 115'000'000}) {
+    SCOPED_TRACE(render_ns);
+    VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                              /*ignore_stale_rendered_frames_after_seek=*/true,
+                              /*track_frame_releases=*/true);
+    tracker.Seek(0);
+    for (int i = 0; i < 4; ++i) {
+      tracker.OnInputBuffer(i * 16'667);
+      tracker.OnFrameReleased(i * 16'667, 110'000 + i * 100);
+    }
+    // The old frame was still on the surface timeline when we re-released
+    // the same PTS. Its render time alone cannot rule it out.
+    tracker.OnFrameRendered(33'334, render_ns);
+    EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+    for (int i = 0; i < 4; ++i) {
+      tracker.OnFrameRendered(i * 16'667, (120'000 + i * 16'667) * 1'000);
+    }
+    EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  }
+}
+
+TEST(VideoFrameTrackerTest, OverlappingSecondReleaseWaitsForConfirmation) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true,
+                            /*track_frame_releases=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(16'667);
+  tracker.OnFrameReleased(16'667, 90'000);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(16'667);
+  tracker.OnFrameReleased(0, 100'000);
+  tracker.OnFrameReleased(16'667, 100'100);
+  tracker.OnFrameRendered(16'667, 101'000'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0, 102'000'000);
+  tracker.OnFrameRendered(16'667, 118'667'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+}
+
+TEST(VideoFrameTrackerTest, NextReleaseConfirmsMultipleInitialDrops) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true,
+                            /*track_frame_releases=*/true);
+  tracker.Seek(0);
+  for (int i = 0; i < 5; ++i) {
+    tracker.OnInputBuffer(i * 16'667);
+    tracker.OnFrameReleased(i * 16'667, 100'000 + i * 100);
+  }
+  tracker.OnFrameRendered(33'334);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(66'668);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 3);  // 0, 1 and 3.
+}
+
+TEST(VideoFrameTrackerTest, PreSeekRenderDoesNotCancelTunnelCandidate) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  const int64_t before_seek_ns = (CurrentMonotonicTime() - 1) * 1'000;
+  tracker.Seek(0);
+  for (int i = 0; i < 5; ++i) {
+    tracker.OnInputBuffer(i * 16'667);
+  }
+  const int64_t now_us = CurrentMonotonicTime();
+  tracker.OnFrameRendered(16'667, now_us * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(66'668, before_seek_ns);
+  tracker.OnFrameRendered(33'334, (now_us + 16'667) * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+  tracker.OnFrameRendered(50'001, (now_us + 33'334) * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelRejectsFarBurstAfterFirstMatch) {
+  for (bool has_render_time : {false, true}) {
+    SCOPED_TRACE(has_render_time);
+    VideoFrameTracker tracker(/*max_pending_frames_size=*/612,
+                              /*ignore_stale_rendered_frames_after_seek=*/true);
+    tracker.Seek(0);
+    const int64_t now_us = CurrentMonotonicTime();
+    for (int i = 0; i < 360; ++i) {
+      tracker.OnInputBuffer(i * 16'667);
+    }
+    tracker.OnFrameRendered(0, now_us * 1'000);
+    EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+    for (int i = 252; i < 261; ++i) {
+      tracker.OnFrameRendered(i * 16'667,
+                              has_render_time ? (now_us + 25'000) * 1'000 : 0);
+    }
+    EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+    tracker.OnFrameRendered(16'667, (now_us + 30'000) * 1'000);
+    tracker.OnFrameRendered(50'001, (now_us + 65'000) * 1'000);
+    EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+  }
+}
+
+TEST(VideoFrameTrackerTest, TunnelRecoversWithSparseUntimedCallbacks) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  for (int i = 0; i < 6; ++i) {
+    tracker.OnInputBuffer(i * 200'000);
+  }
+  tracker.OnFrameRendered(200'000);
+  tracker.OnFrameRendered(600'000);
+  tracker.OnFrameRendered(800'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 2);
+}
+
+TEST(VideoFrameTrackerTest, TunnelRecoversAtDoubleSpeed) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  const int64_t now_us = CurrentMonotonicTime();
+  for (int i = 0; i < 8; ++i) {
+    tracker.OnInputBuffer(i * 500'000);
+  }
+  // A 2x stream advances by 1 s of media in 500 ms of wall time.
+  tracker.OnFrameRendered(2'000'000, (now_us + 1'000'000) * 1'000);
+  tracker.OnFrameRendered(2'500'000, (now_us + 1'250'000) * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 4);
+}
+
 TEST(VideoFrameTrackerTest, TunnelModeRecoversAfterFirstDropAtFiveFps) {
   VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
                             /*ignore_stale_rendered_frames_after_seek=*/true);

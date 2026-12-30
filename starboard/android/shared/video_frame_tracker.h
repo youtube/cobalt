@@ -55,6 +55,8 @@ class VideoFrameTracker {
   int UpdateAndGetDroppedFrames();
 
  private:
+  enum class ReleaseState { kDisabled, kAwaitingFirstRender, kTracking };
+
   struct TimedFrame {
     int64_t timestamp;       // Media PTS in microseconds.
     int64_t system_time_us;  // Monotonic release or render time.
@@ -82,7 +84,10 @@ class VideoFrameTracker {
 
   std::mutex rendered_frames_mutex_;
   // Guarded by |rendered_frames_mutex_|.
-  bool tracking_releases_ = false;
+  ReleaseState release_state_ = ReleaseState::kDisabled;
+  bool had_pending_releases_at_seek_ = false;
+  // A possible first render. Keep earlier releases until it is confirmed.
+  std::optional<TimedFrame> pending_first_render_;
   int ignored_rendered_frames_on_decoder_thread_ = 0;
   std::vector<TimedFrame> rendered_frames_on_decoder_thread_;
   std::vector<TimedFrame> pending_releases_;

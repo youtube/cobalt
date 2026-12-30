@@ -31,6 +31,9 @@ const int64_t kMaxAllowedSkew = 5'000;  // 5ms
 // Allow some lead over elapsed playback time, but not a burst seconds ahead
 // immediately after a backward seek.
 constexpr int64_t kTunnelRenderLeadUs = 250'000;
+// PlayerWorker::SetPlaybackRate caps playback at 4x. Tunnel playback can
+// change speed directly on the audio track without scaling video PTS.
+constexpr int64_t kMaxPlaybackRate = 4;
 
 }  // namespace
 
@@ -81,7 +84,7 @@ void VideoFrameTracker::OnInputBuffer(int64_t timestamp) {
 void VideoFrameTracker::OnFrameReleased(int64_t frame_timestamp,
                                         int64_t release_system_time_us) {
   std::lock_guard lock(rendered_frames_mutex_);
-  if (!tracking_releases_ || frame_timestamp < 0) {
+  if (release_state_ == ReleaseState::kDisabled || frame_timestamp < 0) {
     return;
   }
   // Some releases never get a callback. Bound the history even when the
@@ -89,16 +92,20 @@ void VideoFrameTracker::OnFrameReleased(int64_t frame_timestamp,
   pending_releases_.push_back({frame_timestamp, release_system_time_us});
   if (pending_releases_.size() >
       static_cast<size_t>(max_pending_frames_size_)) {
+    if (pending_first_render_ && pending_first_render_->timestamp ==
+                                     pending_releases_.front().timestamp) {
+      pending_first_render_.reset();
+    }
     pending_releases_.erase(pending_releases_.begin());
   }
 }
 
 void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
                                         int64_t render_at_system_time_ns) {
-  const int64_t render_time_us =
+  int64_t render_time_us =
       render_at_system_time_ns > 0 ? render_at_system_time_ns / 1'000 : 0;
   std::lock_guard lock(rendered_frames_mutex_);
-  if (tracking_releases_) {
+  if (release_state_ != ReleaseState::kDisabled) {
     if (frame_timestamp < 0 || pending_releases_.empty()) {
       ++ignored_rendered_frames_on_decoder_thread_;
       return;
@@ -118,8 +125,30 @@ void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
       ++ignored_rendered_frames_on_decoder_thread_;
       return;
     }
+    if (release_state_ == ReleaseState::kAwaitingFirstRender) {
+      // A surface can still present an old buffer after we release the same
+      // PTS again. Don't retire earlier releases until a second increasing
+      // match confirms the gap. A single initial drop can be counted right
+      // away if the clock is valid and no old releases were outstanding.
+      const auto skipped = release - pending_releases_.begin();
+      if (pending_first_render_ &&
+          pending_first_render_->timestamp < release->timestamp) {
+        rendered_frames_on_decoder_thread_.push_back(*pending_first_render_);
+      } else if (skipped > 1 ||
+                 (skipped == 1 &&
+                  (render_time_us == 0 || had_pending_releases_at_seek_))) {
+        pending_first_render_ = TimedFrame{release->timestamp, render_time_us};
+        return;
+      }
+      pending_first_render_.reset();
+      release_state_ = ReleaseState::kTracking;
+    }
     // Earlier releases are now accounted for as rendered or dropped.
     pending_releases_.erase(pending_releases_.begin(), release + 1);
+  } else if (seek_system_time_us_ > 0 && render_time_us == 0) {
+    // In tunnel mode, receipt bounds the render time when the codec omits
+    // it. Capture it here, not when the player later drains the batch.
+    render_time_us = CurrentMonotonicTime();
   }
   rendered_frames_on_decoder_thread_.push_back(
       {frame_timestamp, render_time_us});
@@ -138,9 +167,13 @@ void VideoFrameTracker::Seek(int64_t seek_to_time) {
       ignore_stale_rendered_frames_after_seek_ && !track_frame_releases_;
   std::lock_guard lock(rendered_frames_mutex_);
   rendered_frames_on_decoder_thread_.clear();
+  had_pending_releases_at_seek_ = !pending_releases_.empty();
   pending_releases_.clear();
-  tracking_releases_ =
-      ignore_stale_rendered_frames_after_seek_ && track_frame_releases_;
+  pending_first_render_.reset();
+  release_state_ =
+      ignore_stale_rendered_frames_after_seek_ && track_frame_releases_
+          ? ReleaseState::kAwaitingFirstRender
+          : ReleaseState::kDisabled;
   seek_system_time_us_ =
       awaiting_first_frame_after_seek_ ? CurrentMonotonicTime() : 0;
 }
@@ -170,9 +203,14 @@ void VideoFrameTracker::UpdateDroppedFrames() {
     frames_to_be_rendered_.pop_front();
   }
 
-  // Validate in callback order: filtering a whole batch up front could make
-  // two tunnel candidates look consecutive across a stale callback.
   for (const auto& frame : rendered_frames_on_tracker_thread_) {
+    // A render proven to belong to an older seek says nothing about the
+    // current sequence. In particular, don't discard a valid first match.
+    if (frame.system_time_us > 0 &&
+        frame.system_time_us < seek_system_time_us_) {
+      ++ignored_rendered_frames_;
+      continue;
+    }
     if (frames_to_be_rendered_.empty()) {
       pending_post_seek_rendered_timestamp_.reset();
       ++ignored_rendered_frames_;
@@ -180,14 +218,12 @@ void VideoFrameTracker::UpdateDroppedFrames() {
     }
     if (frame.timestamp < 0 ||
         frames_to_be_rendered_.front() - frame.timestamp > kMaxAllowedSkew ||
-        frame.timestamp - frames_to_be_rendered_.back() > kMaxAllowedSkew ||
-        (frame.system_time_us > 0 &&
-         frame.system_time_us < seek_system_time_us_)) {
+        frame.timestamp - frames_to_be_rendered_.back() > kMaxAllowedSkew) {
       pending_post_seek_rendered_timestamp_.reset();
       ++ignored_rendered_frames_;
       continue;
     }
-    if (awaiting_first_frame_after_seek_ && !ConfirmTunnelFrame(frame)) {
+    if (seek_system_time_us_ > 0 && !ConfirmTunnelFrame(frame)) {
       continue;
     }
     AccountForRenderedFrame(frame.timestamp);
@@ -202,16 +238,20 @@ void VideoFrameTracker::UpdateDroppedFrames() {
 }
 
 bool VideoFrameTracker::ConfirmTunnelFrame(const TimedFrame& frame) {
-  // The codec renders tunnel frames itself. A match at the front is enough;
-  // otherwise require two increasing matches to distinct queued inputs.
-  const int64_t elapsed_us =
-      std::max<int64_t>(0, frame.system_time_us - seek_system_time_us_);
+  // A stale burst can arrive even after the first valid callback. Bound
+  // jumps from the queue front throughout recovery, not just at startup.
+  const int64_t elapsed_us = frame.system_time_us - seek_system_time_us_;
+  const int64_t max_lead_us =
+      elapsed_us * kMaxPlaybackRate + kTunnelRenderLeadUs;
+  if (!awaiting_first_frame_after_seek_ &&
+      frame.timestamp - frames_to_be_rendered_.front() <= max_lead_us) {
+    return true;
+  }
   int index = 0;
   for (int64_t pts : frames_to_be_rendered_) {
-    // Always allow the first three inputs so dropping frame zero can be
-    // confirmed even when two frame intervals exceed the normal window.
-    if (index >= 3 && pts - frames_to_be_rendered_.front() >
-                          elapsed_us + kTunnelRenderLeadUs) {
+    // Allow two sparse matches even if both are preceded by a drop
+    // (rendered indices 1 and 3). Never extend this exception to a burst.
+    if (index > 3 && pts - frames_to_be_rendered_.front() > max_lead_us) {
       break;
     }
     if (pts - frame.timestamp > kMaxAllowedSkew) {
@@ -221,7 +261,7 @@ bool VideoFrameTracker::ConfirmTunnelFrame(const TimedFrame& frame) {
       ++index;
       continue;
     }
-    if (index != 0) {
+    if (awaiting_first_frame_after_seek_ && index != 0) {
       if (!pending_post_seek_rendered_timestamp_ ||
           pts <= *pending_post_seek_rendered_timestamp_) {
         pending_post_seek_rendered_timestamp_ = pts;
