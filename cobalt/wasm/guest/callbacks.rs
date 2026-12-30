@@ -31,9 +31,9 @@ type Function<A, R> = Box<dyn FnMut(A) -> R>;
 // One 8-byte slot in the callback table.
 #[derive(Clone, Copy)]
 struct Slot {
-    // Packs the signature tag (high 16 bits; 0 if free) and generation (low 16
-    // bits; 1..=65535, wrapping back to 1). Combining both lets lookup validate
-    // slot reuse and signature match in a single comparison.
+    // Packs the signature tag (high 16 bits; 0 if free or retired) and
+    // generation (low 16 bits; 1..=65535, or 0 if retired). Combining both lets
+    // lookup validate slot reuse and signature match in a single comparison.
     key: u32,
     // Raw `Box<Function<A, R>>` pointer for this slot's registry, or null if
     // free. Double-boxing keeps slots uniformly sized across all signatures.
@@ -45,18 +45,9 @@ const fn key(generation: u16, tag: u16) -> u32 {
     (tag as u32) << 16 | generation as u32
 }
 
-// Advances `generation`, wrapping from u16::MAX back to 1 (0 is reserved).
-fn next_generation(generation: u16) -> u16 {
-    if generation == u16::MAX {
-        1
-    } else {
-        generation + 1
-    }
-}
-
 struct Slots {
     slots: Vec<Slot>,
-    // Indices of free slots available for reuse.
+    // Indices of free slots available for reuse. A retired slot is not free.
     free: Vec<u16>,
 }
 
@@ -118,7 +109,8 @@ impl Table {
     }
 
     // Unregisters `id` if it matches `tag`, freeing the slot and bumping its
-    // generation to invalidate stale IDs.
+    // generation to invalidate stale IDs. A slot that has used its last
+    // generation is retired instead of freed, so no ID is ever given twice.
     fn release(&self, id: u32, tag: u16) -> Option<*mut ()> {
         let table = self.slots();
         let index = (id & 0xFFFF) as u16;
@@ -128,9 +120,13 @@ impl Table {
             return None;
         }
         let function = slot.function;
-        slot.key = key(next_generation(generation), 0);
         slot.function = null_mut();
-        table.free.push(index);
+        if generation == u16::MAX {
+            slot.key = key(0, 0);
+        } else {
+            slot.key = key(generation + 1, 0);
+            table.free.push(index);
+        }
         Some(function)
     }
 }
@@ -165,8 +161,12 @@ impl<A, R: Default> Registry<A, R> {
         Registry { tag, types: PhantomData }
     }
 
-    /// Registers `callback` and returns a non-zero ID unique across all active
-    /// callbacks. An ID is not reused until its slot turns over 65,535 times.
+    /// Registers `callback` and returns a non-zero ID that no other callback
+    /// has or had: an ID is never reused.
+    ///
+    /// # Panics
+    /// Panics if no slot is left: each of the 65,536 slots is in use or
+    /// retired. A slot is retired after 65,535 callbacks.
     pub fn register(&self, callback: impl FnMut(A) -> R + 'static) -> u32 {
         self.register_function(Box::new(callback))
     }
