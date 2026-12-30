@@ -87,6 +87,7 @@ source_set("utility") {
       "//services/on_device_model:on_device_model_service",
       "//services/on_device_model/public/cpp",
       "//services/on_device_model/public/mojom",
+      "//services/shape_detection:lib",
     ]
 
     # The DevTools media encoding service pulls in //media/muxers and the
@@ -115,7 +116,7 @@ source_set("utility") {
     }
   }
 
-  if (is_linux && !is_cobalt_hermetic_build || is_chromeos) {
+  if ((is_linux && !is_cobalt_hermetic_build) || is_chromeos) {
     deps += [
       "//content/utility/speech:speech_recognition_sandbox_hook",
       "//media/gpu/sandbox",
@@ -133,7 +134,8 @@ source_set("utility") {
     }
   }
 
-  if (is_win || ((is_chromeos || is_linux) && is_chrome_branded)) {
+  if (!is_cobalt &&
+      (is_win || ((is_chromeos || is_linux) && is_chrome_branded))) {
     deps += [
       "//services/shape_detection:lib",
       "//services/shape_detection/public/mojom",
@@ -145,7 +147,8 @@ source_set("utility") {
     deps += [ "//services/proxy_resolver:lib" ]
   }
 
-  if (enable_screen_ai_service && (is_linux && !is_cobalt_hermetic_build || is_chromeos)) {
+  if (enable_screen_ai_service &&
+      ((is_linux && !is_cobalt_hermetic_build) || is_chromeos)) {
     deps += [ "//services/screen_ai:screen_ai_sandbox_hook" ]
   }
 

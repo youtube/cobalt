@@ -70,9 +70,11 @@
 #include "third_party/blink/public/mojom/script_source_location.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
 #include "content/browser/direct_sockets/direct_sockets_service_impl.h"
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace content {
 
@@ -766,6 +768,7 @@ bool DedicatedWorkerHost::CheckCOEP() {
   return false;
 }
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
 void DedicatedWorkerHost::CreateDirectSocketsService(
     mojo::PendingReceiver<blink::mojom::DirectSocketsService> receiver) {
@@ -782,6 +785,7 @@ void DedicatedWorkerHost::CreateDirectSocketsService(
                                            std::move(receiver));
 }
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 #if !BUILDFLAG(IS_COBALT)
 void DedicatedWorkerHost::CreateWebUsbService(

@@ -4,16 +4,18 @@
 
 // This file exposes services from the GPU process to the browser.
 
-#include "content/gpu/gpu_child_thread.h"
-
 #include "base/no_destructor.h"
 #include "build/branding_buildflags.h"
+#include "build/build_config.h"
+#include "content/gpu/gpu_child_thread.h"
 #include "media/mojo/buildflags.h"
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(GOOGLE_CHROME_BRANDING) || !BUILDFLAG(IS_CHROMEOS)
 #include "services/shape_detection/public/mojom/shape_detection_service.mojom.h"  // nogncheck
 #include "services/shape_detection/shape_detection_service.h"  // nogncheck
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(ENABLE_MOJO_MEDIA_IN_GPU_PROCESS)
 #include "content/gpu/gpu_service_factory.h"
@@ -36,6 +38,7 @@ void GpuChildThread::BindServiceInterface(
     return;
   }
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(GOOGLE_CHROME_BRANDING) || !BUILDFLAG(IS_CHROMEOS)
   if (auto shape_detection_receiver =
           receiver.As<shape_detection::mojom::ShapeDetectionService>()) {
@@ -44,6 +47,7 @@ void GpuChildThread::BindServiceInterface(
     return;
   }
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(ENABLE_MOJO_MEDIA_IN_GPU_PROCESS)
   if (auto r = receiver.As<media::mojom::MediaService>()) {

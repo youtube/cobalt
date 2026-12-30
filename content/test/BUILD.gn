@@ -2362,7 +2362,7 @@ test("content_browsertests") {
     if (!is_ios) {
       data += [ "//content/test/data/clipboard/" ]
     }
-    if (!is_ios && !is_fuchsia) {
+    if (!is_ios && !is_fuchsia && !is_cobalt) {
       sources += [
         "../browser/direct_sockets/direct_sockets_open_browsertest.cc",
         "../browser/direct_sockets/direct_sockets_tcp_browsertest.cc",

@@ -394,6 +394,7 @@ source_set("browser") {
     deps -= [
       "//components/language_detection/content/common",
       "//components/optimization_guide/core",
+      "//services/shape_detection:lib",
       "//services/webnn:buildflags",
       "//services/webnn:webnn_service",
       "//services/webnn:webnn_switches",
@@ -3385,10 +3386,6 @@ source_set("browser") {
       "devtools/protocol/webauthn_handler.h",
       "media/session/audio_focus_delegate_default.cc",
 
-      # The Direct Sockets API is not implemented on Android.
-      "direct_sockets/direct_sockets_service_impl.cc",
-      "direct_sockets/direct_sockets_service_impl.h",
-
       # These fetch web app tasks, used by getInstalledRelatedApps API, are not
       # supported in Android.
       "installedapp/fetch_related_web_apps_task.cc",
@@ -3440,6 +3437,14 @@ source_set("browser") {
       "digital_credentials/cross_device_transaction_impl.cc",
       "digital_credentials/cross_device_transaction_impl.h",
     ]
+
+    if (!is_cobalt) {
+      # The Direct Sockets API is not implemented on Android or Cobalt.
+      sources += [
+        "direct_sockets/direct_sockets_service_impl.cc",
+        "direct_sockets/direct_sockets_service_impl.h",
+      ]
+    }
 
     if (!is_fuchsia) {
       sources += [
@@ -3735,6 +3740,7 @@ source_set("browser") {
       "bluetooth/web_bluetooth_service_impl.h",
       "serial/serial_service.cc",
       "serial/serial_service.h",
+      "shape_detection/shape_detection_service.cc",
       "usb/web_usb_service_impl.cc",
       "usb/web_usb_service_impl.h",
       "webnn/webnn_introspection_manager_impl.cc",
