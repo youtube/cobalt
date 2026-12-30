@@ -50,12 +50,14 @@ using ::base::test::RunOnceCallback;
 using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::DoAll;
+using ::testing::HasSubstr;
 using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::SaveArg;
 using ::testing::SetArgPointee;
 using ::testing::StrictMock;
+using ::testing::WithArgs;
 
 namespace media {
 
@@ -395,7 +397,7 @@ TEST_F(StarboardRendererTest, InitializeWithInvalidSbPlayer) {
 
   static constexpr char kErrorMessage[] = "Video surface is not available now";
   EXPECT_CALL(mock_sbplayer_interface_, Create(_, _, _, _, _, _, _, _))
-      .WillOnce(testing::WithArgs<5, 6>(
+      .WillOnce(WithArgs<5, 6>(
           [](SbPlayerErrorFunc player_error_func, void* context) {
             player_error_func(kSbPlayerInvalid, context, kSbPlayerErrorDecode,
                               kErrorMessage);
@@ -403,7 +405,7 @@ TEST_F(StarboardRendererTest, InitializeWithInvalidSbPlayer) {
           }));
   EXPECT_CALL(update_starboard_rendering_mode_cb, Run(_)).Times(0);
   // The web app only sees the reason if it is reported to MediaLog.
-  EXPECT_MEDIA_LOG(testing::HasSubstr(kErrorMessage));
+  EXPECT_MEDIA_LOG(HasSubstr(kErrorMessage));
   EXPECT_CALL(renderer_init_cb_,
               Run(HasStatusCode(DECODER_ERROR_NOT_SUPPORTED)));
 
@@ -413,6 +415,21 @@ TEST_F(StarboardRendererTest, InitializeWithInvalidSbPlayer) {
   task_environment_.RunUntilIdle();
 
   renderer_.reset();
+}
+
+TEST_F(StarboardRendererTest, DoesNotLogEmptyPlayerCreationError) {
+  AddStream(DemuxerStream::AUDIO, /*encrypted=*/false);
+  AddStream(DemuxerStream::VIDEO, /*encrypted=*/false);
+
+  EXPECT_CALL(mock_sbplayer_interface_, Create(_, _, _, _, _, _, _, _))
+      .WillOnce(Return(kSbPlayerInvalid));
+  EXPECT_MEDIA_LOG(_).Times(0);
+  EXPECT_CALL(renderer_init_cb_,
+              Run(HasStatusCode(DECODER_ERROR_NOT_SUPPORTED)));
+
+  renderer_->Initialize(&media_resource_, &renderer_client_,
+                        renderer_init_cb_.Get());
+  task_environment_.RunUntilIdle();
 }
 
 TEST_F(StarboardRendererTest, RecordsSbPlayerCreateLatencies) {

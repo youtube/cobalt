@@ -914,8 +914,11 @@ void StarboardRenderer::CreatePlayerBridge() {
               << error_message << "\"";
 
     // Report the reason to MediaLog so that it shows up in MediaError.message.
-    // The message of the status below never reaches the web app.
-    MEDIA_LOG(ERROR, media_log_) << error_message;
+    // Mojo's Initialize() reply carries only a bool, so the status message
+    // below never reaches the web app. See b/375271948.
+    if (!error_message.empty()) {
+      MEDIA_LOG(ERROR, media_log_) << error_message;
+    }
 
     state_ = STATE_ERROR;
     std::move(init_cb_).Run(PipelineStatus(
