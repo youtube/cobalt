@@ -21,6 +21,7 @@
 // starboard/media.h.
 
 use crate::media_glue;
+use crate::wire::{Slice, Str};
 
 // Sentinel for an unknown video resolution dimension.
 pub const COBALT_MEDIA_VIDEO_RESOLUTION_DIMENSION_INVALID: i32 = 0;
@@ -352,11 +353,11 @@ pub struct CobaltMediaColorMetadata {
 pub struct CobaltMediaVideoStreamInfo<'a> {
     pub codec: CobaltMediaVideoCodec,
     // Stream MIME type, or empty if unknown or `codec` is NONE.
-    pub mime: &'a str,
+    pub mime: Str<'a>,
     // Upper bound on stream parameters in can_play_mime_and_key_system() syntax
     // (e.g., "width=1920; height=1080; framerate=15;") to let the platform pick
     // a lighter pipeline. Empty if unknown.
-    pub max_video_capabilities: &'a str,
+    pub max_video_capabilities: Str<'a>,
     // Frame dimensions in pixels; only changes on key frames.
     pub frame_width: i32,
     pub frame_height: i32,
@@ -384,14 +385,14 @@ pub struct CobaltMediaAudioConfiguration {
 pub struct CobaltMediaAudioStreamInfo<'a> {
     pub codec: CobaltMediaAudioCodec,
     // Stream MIME type, or empty if unknown or `codec` is NONE.
-    pub mime: &'a str,
+    pub mime: Str<'a>,
     // Channel count (1 = mono, 2 = stereo).
     pub number_of_channels: u32,
     pub samples_per_second: u32,
     // Bit depth (e.g., 8 or 16).
     pub bits_per_sample: u32,
     // ISO/IEC 14496-3 section 1.6.2.1 AudioSpecificConfig.
-    pub audio_specific_config: &'a [u8],
+    pub audio_specific_config: Slice<'a, u8>,
 }
 
 // Imports: app code calls these.

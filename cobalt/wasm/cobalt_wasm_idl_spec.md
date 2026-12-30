@@ -728,7 +728,7 @@ Parts IV and V define these mappings, including the small differences between im
 | `OPTIONAL(T)` | a parameter: `const T*`, which is null if there is none. A field: a `std::optional<T>` where host code fills the struct, and a `guest::optional<const T>` where it reads the struct in the guest's memory (R16.10). | `Option<&T>` |
 | callback type | a `base::RepeatingCallback` | a generated type that wraps the closure |
 
-For byte data, `T` is `uint8_t`: `ARRAY(uint8_t)` is `base::span<const uint8_t>` on the host and `&[u8]` in the guest. A typedef of a variable-length array has no alias on either side: the generated code writes the type that it names (R16.9, R17.8). Inside a struct or an array that the host receives, a string is a `guest::string_view` and an array a `guest::span<const T>`: the pair as it is in the guest's memory, which host code reads with `get()` (R16.10, R16.36). An optional value is a `guest::optional<const T>` there: the address as it is in the guest's memory, which host code reads with `get()` too.
+For byte data, `T` is `uint8_t`: `ARRAY(uint8_t)` is `base::span<const uint8_t>` on the host and `&[u8]` in the guest. A typedef of a variable-length array has no alias on either side: the generated code writes the type that it names (R16.9, R17.8). Inside a struct or an array that the host receives, a string is a `guest::string_view` and an array a `guest::span<const T>`: the pair as it is in the guest's memory, which host code reads with `get()` (R16.10, R16.36). The Rust guest binding has the pair there too: a string is a `Str` and an array a `Slice<T>` (R17.9). An optional value is a `guest::optional<const T>` there: the address as it is in the guest's memory, which host code reads with `get()` too.
 
 ## 7. Declarations
 
@@ -1159,7 +1159,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 
   So the guest uses a payload as the host wrote it, and where the host wrote it. It has nothing to change in it before it reads it. A copy of a payload at another address still refers to the data of the first one.
 
-  *Informative.* A guest binding gives a string or an array of a payload to guest code as its language has it: in Rust a `&str` or a `&[T]`, which is the two words of the pair. Such a reference must not be null and must be aligned, also when it is empty. That is why the address of an empty string or array is not free in a payload. An optional value is an `Option<&T>` in Rust: one word, which is 0 for none.
+  *Informative.* A guest binding gives a string or an array of a payload to guest code as its language has it: in Rust a `&str` or a `&[T]`, which the binding makes from the two words of the pair (R17.31). Such a reference must not be null and must be aligned, also when it is empty. That is why the address of an empty string or array is not free in a payload. An optional value is an `Option<&T>` in Rust: one word, which is 0 for none.
 
   *Example.* `drm.widl` declares the callback type `void SessionUpdatedCallback(Handle drm_system, int32_t ticket, Status status, string error_message, ARRAY(uint8_t) session_id)`. Its header is laid out as a struct with these five fields would be, though no IDL file declares that struct. The generated host glue declares it, with a `guest::string_view` or a `guest::span` for the two words of a pair (11.3), and checks its size. From `cobalt/wasm/gen/host/drm_glue.cc`:
   ```cpp
@@ -2348,7 +2348,7 @@ Part V defines the Rust code that the IDL generator writes for the guest. The na
 
 A function has the same name in all three files. They are three modules, so the names do not clash: `system::cobalt_system_set_timer`, `system_glue::cobalt_system_set_timer` and `system_raw::cobalt_system_set_timer`.
 
-- **R17.2** The IDL generator also writes `lib.rs`, the root of the binding crate, once for all IDL files. It has `#![no_std]` and `extern crate alloc;` (R17.6). It declares the support files (17.2) and the three files of every interface that has declarations (R17.1) as modules. Only the `<interface>` modules are public. The support modules have `#[allow(dead_code)]`, because the interfaces of a build need not use all of the support code. The binding crate holds nothing else: app code is in another crate, which uses it. The support files MAY be in another directory than `lib.rs`. `lib.rs` then names each of them with a `#[path]` attribute above its `mod` line. In the source tree, the generated files are in `cobalt/wasm/gen/guest/` and the support files in `cobalt/wasm/guest/`, so `lib.rs` has `#[path = "../../guest/wire.rs"]` above `mod wire;`. The modules keep their names in the crate, so nothing else changes.
+- **R17.2** The IDL generator also writes `lib.rs`, the root of the binding crate, once for all IDL files. It has `#![no_std]` and `extern crate alloc;` (R17.6). It declares the support files (17.2) and the three files of every interface that has declarations (R17.1) as modules. Only the `<interface>` modules are public, and the two wire types of `wire.rs` (R17.9), which `lib.rs` gives to app code with `pub use wire::{Slice, Str};`. The support modules have `#[allow(dead_code)]`, because the interfaces of a build need not use all of the support code. The binding crate holds nothing else: app code is in another crate, which uses it. The support files MAY be in another directory than `lib.rs`. `lib.rs` then names each of them with a `#[path]` attribute above its `mod` line. In the source tree, the generated files are in `cobalt/wasm/gen/guest/` and the support files in `cobalt/wasm/guest/`, so `lib.rs` has `#[path = "../../guest/wire.rs"]` above `mod wire;`. The modules keep their names in the crate, so nothing else changes.
 
 *Example.* From `cobalt/wasm/gen/guest/lib.rs`: its attribute, the first of the three support modules, and the modules of the first and of the last interface:
 ```rust
@@ -2356,8 +2356,8 @@ A function has the same name in all three files. They are three modules, so the 
 
 extern crate alloc;
 
-// Support code. App code can't use it (R17.6). The interfaces of a build need
-// not use all of it.
+// Support code. Of it, app code uses the wire types only (R17.6). The
+// interfaces of a build need not use all of it.
 #[allow(dead_code)]
 #[path = "../../guest/callbacks.rs"]
 mod callbacks;
@@ -2375,18 +2375,18 @@ mod system_raw;
 ```
 - **R17.3** Every generated name follows 5.5. Every declaration of 17.3 to 17.6 in `<interface>.rs` is public. The names differ across interfaces (R5.14), so the items of all interfaces can be brought into one scope. The items of `<interface>_raw.rs` and `<interface>_glue.rs` are visible inside the binding crate only, except the macro of R17.22. A generated file has a `use` line for each thing of another file that it uses, and for nothing else.
 - **R17.4** No field or parameter name is a Rust keyword (R5.15), so the generated code writes each name as it is, and has no raw identifier.
-- **R17.5** App code uses the `<interface>` modules only. It can't use a raw item (17.7), a glue function (17.8) or the support code (17.2).
+- **R17.5** App code uses the `<interface>` modules, and the two wire types (R17.9). It can't use a raw item (17.7), a glue function (17.8) or the rest of the support code (17.2).
 
 ### 17.2 Support code
 The generated code builds on a small amount of hand-written code, which is the same for every interface. It is three files of the binding crate, in `cobalt/wasm/guest/`. The generated files are in `cobalt/wasm/gen/guest/`, and `lib.rs` (17.1), which is one of them, names each support file with `#[path = "../../guest/<module>.rs"]` (R17.2).
 
 | File | What it is for |
 |---|---|
-| `wire.rs` | `Pair`: a string or a variable-length array as it is in memory, and in a payload (11.3, R13.11). And the compile-time checks that a `&str` and a `&[T]` are an address and then a count in memory, and that an `Option<&T>` is one address, which is 0 for `None` (R17.31). |
+| `wire.rs` | `Str` and `Slice`, the wire types: a string and a variable-length array as they are in memory, and in a payload (11.3, R13.11). They are the types of a field and of an element (R17.9, R17.31). And the compile-time checks that an `Option<&T>` is one address, which is 0 for `None` (R17.31). |
 | `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and holds the functions of the callbacks. A registry has only the tag of its signature (R17.41), by which the table knows which registry a callback belongs to. |
 | `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and gives its header, as the host wrote it (R17.33) |
 
-- **R17.6** The support code provides the callback registry, the handling of payloads, and the layout check of R17.31. App code uses none of it. It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
+- **R17.6** The support code provides the callback registry, the handling of payloads, and the wire types and the layout check of R17.31. Of it, app code uses the two wire types only (R17.9). It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
 - **R17.7** The binding compiles only for 32-bit WebAssembly without threads (R11.1, R14.1). It writes an address as a `u32`, and the support code keeps its state in cells that are correct for one thread only. It is written in the Rust 2021 edition.
 
 ### 17.3 Types
@@ -2409,21 +2409,23 @@ The generated code builds on a small amount of hand-written code, which is the s
 | `bool` | `bool` |
 | enum, struct, typedef | its generated type (R17.8) |
 | `ARRAY(T, N)` | `[T; N]` |
-| `string` | `&'a str` |
-| `ARRAY(T)` | `&'a [T]` |
+| `string` | `Str<'a>` |
+| `ARRAY(T)` | `Slice<'a, T>` |
 | `OPTIONAL(T)` | `Option<&'a T>` |
 
   `'a` is the one lifetime parameter of the struct that has the field.
-- **R17.10** A generated struct, plain or indirect, has exactly the layout of Part III. In an indirect struct, a `&'a str` or a `&'a [T]` field is in the place of the pair of 11.3, and an `Option<&'a T>` field in the place of the address of 11.5 (R17.31). The generated code checks the layout of every struct at compile time (R17.27).
+
+  `Str` and `Slice` are the *wire types*, of `wire.rs` (17.2): a string and an array as the pair of 11.3. A wire type borrows its data for `'a`, as a `&'a str` and a `&'a [T]` do, and copies nothing. App code makes one from a reference: `Str::new(text)` or `text.into()`, and `Slice::new(elements)` or `elements.into()`. It gets the reference with `as_str()` and `as_slice()`. `Str::EMPTY` and `Slice::EMPTY` are an empty string and an empty array: a constant can have them, and it can't call `new()`. A `Str` can be used as a `str`, and a `Slice<T>` as a `[T]`: each dereferences to it. The two words of a wire type are not public. So the wire types that app code with no `unsafe` has are the two empty ones, those that it made from a reference, and those that the host wrote.
+- **R17.10** A generated struct, plain or indirect, has exactly the layout of Part III. In an indirect struct, a `Str<'a>` or a `Slice<'a, T>` field is the pair of 11.3, and an `Option<&'a T>` field in the place of the address of 11.5 (R17.31). The generated code checks the layout of every struct at compile time (R17.27).
 - **R17.11** Every `u32` is a valid value of the generated type of an enum (R6.10). App code reads the number with `e.raw()`. It can't make a value of a number: the field is not public, so the values that app code has are the constants of the type and the values that the host gave it. So app code that has no `unsafe` sends only declared values (R6.10), and values that the host has sent. The type derives `PartialEq` and `Eq`, so its constants can be the patterns of a `match`. Such a `match` needs a `_` arm.
 
-*Example.* An indirect struct, an enum and a plain struct, from `cobalt/wasm/gen/guest/drm.rs`. `drm.widl` has `typedef ARRAY(uint8_t) KeyId;`, which gets no type of its own: the field `KeyId key_id` of `KeyInfo` is a `&'a [u8]`.
+*Example.* An indirect struct, an enum and a plain struct, from `cobalt/wasm/gen/guest/drm.rs`. `drm.widl` has `typedef ARRAY(uint8_t) KeyId;`, which gets no type of its own: the field `KeyId key_id` of `KeyInfo` is a `Slice<'a, u8>`.
 ```rust
 // A key of a session, and its status.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltDrmKeyInfo<'a> {
-    pub key_id: &'a [u8],
+    pub key_id: Slice<'a, u8>,
     pub status: CobaltDrmKeyStatus,
 }
 
@@ -2471,7 +2473,7 @@ A typedef of a number type is an alias: `typedef int64_t Timestamp;` of `system`
 | `T*`, a value (R6.38) | `&mut T` |
 | `ARRAY(T)*`, a buffer (R6.39) | `&mut [T]` |
 
-  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`, and one of the type `Timestamp*` is `&mut CobaltSystemTimestamp`. A lifetime is not written in a parameter: `ARRAY(string)` is `&[&str]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
+  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`, and one of the type `Timestamp*` is `&mut CobaltSystemTimestamp`. An element of an array is written as R17.9 says, and a lifetime is not written in a parameter: `ARRAY(string)` is `&[Str<'_>]`, `ARRAY(ARRAY(T))` is `&[Slice<'_, T>]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
 - **R17.13** The function is safe to call. It passes its arguments as chapter 12 says, and calls the Wasm import (R17.35).
 - **R17.14** For an `ARRAY(T)*` parameter, the buffer is the slice that the caller passes. When the import returns, the slice holds what the host left. Its length does not change.
 - **R17.15** The Wasm import itself is declared in `<interface>_raw.rs` (R17.25), with the import namespace and name of R12.1. App code can't call it.
@@ -2529,7 +2531,7 @@ The other types of parameters are in these functions. In the same file, `cobalt_
 | an indirect struct `S` | `&S<'_>` |
 | `OPTIONAL(T)` | `Option<&T>`, with the reference that a row above has for `T`. It is `None` if there is no value. |
 
-  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`. A lifetime is not written in a parameter: `ARRAY(string)` is `&[&str]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
+  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`. An element of an array is written as R17.9 says, and a lifetime is not written in a parameter: `ARRAY(string)` is `&[Str<'_>]`, `ARRAY(ARRAY(T))` is `&[Slice<'_, T>]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
 - **R17.22** For each interface that declares exports, other than `runtime`, `<interface>_glue.rs` defines a macro, `cobalt_<interface>_exports!`, with `#[macro_export]`, and `<interface>.rs` makes it public: `pub use crate::cobalt_<interface>_exports;`. The app implements the trait for a type of its own, and invokes the macro once with that type. The macro connects the trait's functions of that type to the Wasm exports of the interface (R13.1), which are always defined (R17.26, R17.37). The app MUST invoke the macro of every interface in the binding crate that has exports: a guest module in which one is not invoked can't be instantiated.
 - **R17.23** The `&str`, slice, array and struct arguments, and what they refer to, are valid only during the call (R7.13).
 - **R17.24** `take` and the run functions are internal to the binding. The generated files of `runtime` define the run functions (R17.41), and the support code calls `take` (4.7). App code does neither: `runtime.rs` has the interface's constants and types, and no function.
@@ -2578,7 +2580,7 @@ fn start_timer() -> (CobaltRuntimeHandle, CobaltSystemTimerCallback) {
 | `f64` | `f64` |
 
 - **R17.26** For each export, and for each run function of `runtime`, `<interface>_raw.rs` defines the Wasm export (R13.1): a `#[unsafe(no_mangle)] pub extern "C"` function with the export's generated name, the Wasm parameters of R13.9, with the names of R16.28, and the Wasm result. Its body is one call of the glue function of the same name (R17.36, R17.41). The Wasm exports are defined whether or not the app invokes the macro of R17.22, so a guest module that has the binding exports every export of the IDL files (R14.4).
-- **R17.27** For each struct of the interface, plain or indirect, `<interface>_raw.rs` has an unnamed `const` block that checks, with the numbers that the IDL generator computes from Part III: the size and the alignment of the struct; the offset of each field; and, with `assert_slice_layout::<S>(&[])`, that a `&[S]` is an address and then a count (R17.31). For each enum `E` it has `assert_slice_layout::<E>(&[])`. For each type `T` that an `OPTIONAL` of the interface names, in a field or in a parameter, it has `const _: () = assert_option_layout::<T>();`, which checks that an `Option<&T>` is one address (R17.31): each type once, in the order in which the IDL file first names it so, also if another interface declares it. A check that fails stops the build.
+- **R17.27** For each struct of the interface, plain or indirect, `<interface>_raw.rs` has an unnamed `const` block that checks, with the numbers that the IDL generator computes from Part III: the size and the alignment of the struct, and the offset of each field. For each type `T` that an `OPTIONAL` of the interface names, in a field or in a parameter, it has `const _: () = assert_option_layout::<T>();`, which checks that an `Option<&T>` is one address (R17.31): each type once, in the order in which the IDL file first names it so, also if another interface declares it. A check that fails stops the build.
 
 *Informative.* The size and the alignment alone would not find two fields of the same size in the wrong order. The checks add nothing to the guest module: the compiler evaluates them and keeps no code for them.
 
@@ -2597,16 +2599,15 @@ unsafe extern "C" {
     pub(crate) fn cobalt_system_cancel_timer(timer: u32);
 }
 ```
-The layout check of the indirect struct `KeyInfo` of `drm` (17.3), from `cobalt/wasm/gen/guest/drm_raw.rs`. Its field `key_id`, a `&'a [u8]`, is in the place of the pair of 11.3 and has 8 bytes, so `status` is at 8:
+The layout check of the indirect struct `KeyInfo` of `drm` (17.3), from `cobalt/wasm/gen/guest/drm_raw.rs`. Its field `key_id`, a `Slice<'a, u8>`, is the pair of 11.3 and has 8 bytes, so `status` is at 8:
 ```rust
 const _: () = {
     assert!(size_of::<CobaltDrmKeyInfo>() == 12 && align_of::<CobaltDrmKeyInfo>() == 4);
     assert!(offset_of!(CobaltDrmKeyInfo, key_id) == 0);
     assert!(offset_of!(CobaltDrmKeyInfo, status) == 8);
-    assert_slice_layout::<CobaltDrmKeyInfo>(&[]);
 };
 ```
-The same file has `const _: () = assert_slice_layout::<CobaltDrmKeyStatus>(&[]);` for the enum `KeyStatus`, and its `cobalt_drm_get_metrics` has two Wasm parameters for the buffer, `metrics: u32, metrics_count: u32`. In `player_raw.rs`, `cobalt_player_seek` has `seek_to_timestamp: u64` for an `int64_t`, and `cobalt_player_set_volume` has `volume: f64` for a `double`. A Wasm export of `app` (10.2), from `app_raw.rs`, the generated raw ABI of `app`:
+In the same file, `cobalt_drm_get_metrics` has two Wasm parameters for the buffer, `metrics: u32, metrics_count: u32`. In `player_raw.rs`, `cobalt_player_seek` has `seek_to_timestamp: u64` for an `int64_t`, and `cobalt_player_set_volume` has `volume: f64` for a `double`. A Wasm export of `app` (10.2), from `app_raw.rs`, the generated raw ABI of `app`:
 ```rust
 #[unsafe(no_mangle)]
 pub extern "C" fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
@@ -2644,19 +2645,17 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 **How data is passed**
 
-- **R17.30** An import passes every argument where it is. The glue builds nothing and copies nothing: a `&str`, a `&[T]` of any element type, a struct, plain or indirect, a fixed-size array, and a `*` value or buffer are passed by their own address (chapter 12), and the host reads the app's memory. This includes an array of strings, an array of structs, and a struct that has strings and arrays in it. An empty string or array has a count of 0 and an address that carries no information (R11.7). An optional argument is passed as the address of its value, or as 0 for `None` (R11.10).
-- **R17.31** In the guest's memory, a `&str` and a `&[T]` MUST be the pair of 11.3: 8 bytes, aligned to 4, the address and then the count. The Rust language does not define the layout of these references, so the binding checks it at compile time: in the support code for a `&str` and for a `&[T]` of each built-in element type, with values, and in the raw files for a `&[T]` of each generated struct and enum (R17.27). With a compiler that lays them out in another way, the binding does not compile.
+- **R17.30** An import passes every argument where it is. The glue builds nothing and copies nothing: a `&str`, a `&[T]` of any element type, a struct, plain or indirect, a fixed-size array, and a `*` value or buffer are passed by their own address (chapter 12), and the host reads the app's memory. For a `&str` and a `&[T]`, the glue passes the address and the count that the reference gives, with `as_ptr()` and `len()`. This includes an array of strings, an array of structs, and a struct that has strings and arrays in it: each string and each array in them is a wire type (R17.9), which is the pair that the host reads. An empty string or array has a count of 0 and an address that carries no information (R11.7). An optional argument is passed as the address of its value, or as 0 for `None` (R11.10).
+- **R17.31** In the guest's memory, a string and a variable-length array of a struct, of an array or of a payload MUST be the pair of 11.3: 8 bytes, aligned to 4, the address and then the count. The wire types `Str` and `Slice` (R17.9) are that pair: each is a `#[repr(C)]` struct of the two words, a layout that the Rust language defines, and the support code checks its size and alignment at compile time. The binding does not use the layout of a `&str` or of a `&[T]`, which the language does not define. It makes a wire type from the address and the count that a reference gives, and a reference from a wire type with `core::slice::from_raw_parts`, and for a string with `core::str::from_utf8_unchecked` (R17.34).
 
   An `Option<&T>` MUST be the address of 11.5: 4 bytes, aligned to 4, and 0 for `None`. The Rust language defines this layout. The binding checks it at compile time all the same: in the support code that `None` is 0, and in the raw files the size and the alignment for each type that an `OPTIONAL` names (R17.27).
-
-> **Warning: R17.30 relies on something that Rust does not promise.** The address first, then the count, is what the Rust compiler does today, and, as far as is known, always has; the language does not define it. The check of R17.31 turns a compiler that differs into a build error, so the binding never passes wrong data. There is no fallback: if the check ever fails, the glue has to build the pairs in the guest, in memory of its own, before it calls an import, and to make the references of a payload from the pairs that the host wrote. A payload relies on the order of the two words as an import does: the host writes the address and then the count, and the glue reads them as a `&str` or a `&[T]` (R17.33).
 
 - **R17.32** When an export or a callback has a payload, the binding finds it in memory of the guest whose address is a multiple of 8 (13.4): in the buffer that the host has, if the payload fits it, and else with one call to `take`. That memory lives until the export or callback returns.
 
 *Informative.* The support code has one buffer for payloads, from the heap (`payload.rs`). It has no block until the first payload. When a payload does not fit, the support code frees the block that the buffer has, allocates one of 8 KB, doubled until the payload fits, and calls `take` with it and its size: the host has the new one from then on (R13.14). The host writes nothing between the two, so the block before can go first. The buffer has at most 128 KB, and never gets smaller. A payload of more than 128 KB is taken into a block of its own, with a capacity of 0, which is freed when the call ends. At most one call from host to guest is in progress (R7.15), so one buffer is enough, and one payload at a time is in it. The support code does not check that: it finds a payload that fits with one compare of its size with the size of the buffer. A host that called the guest while a call with a payload is in progress would write over that payload; the host checks R7.15 itself, in a build that has DCHECKs (R16.37).
 
-- **R17.33** The glue changes nothing in a payload. The host writes a string or a variable-length array into a payload as its address in the guest's memory and a count (R13.11), and that is what a `&str` or a `&[T]` is in the guest (R17.30). So a payload holds the Rust values as the host wrote it:
-  - The header is a struct of the Rust types that the app's function takes, and an indirect struct in the payload is the struct of the API (R17.10). That holds at any depth: in the header, in a struct, and in the elements of an array. The glue reads the start of the payload as the header (R17.36), and has no other code for what the payload holds.
+- **R17.33** The glue changes nothing in a payload. The host writes a string or a variable-length array into a payload as its address in the guest's memory and a count (R13.11), and that is what a `Str` or a `Slice` is in the guest (R17.31). So a payload holds the Rust values as the host wrote it:
+  - The header is a struct with one member for each parameter. A string or an array is its wire type there, and any other member has the Rust type that the app's function takes. An indirect struct in the payload is the struct of the API (R17.10). That holds at any depth: in the header, in a struct, and in the elements of an array. The glue reads the start of the payload as the header (R17.36). For a string or an array of the header, it gives the app's function the reference that the wire type makes, from the address and the count that the host wrote. It has no other code for what the payload holds.
   - With a count of 0, a string or an array is empty. Its address is not 0 and is aligned (R13.11), as Rust asks of a reference, and nothing is read at it.
   - An optional value is an `Option<&T>` as the host wrote it: `None` for the address 0, and else a reference to the value, which is in the payload (R13.11).
   - Every argument is a view into the payload, also a scalar one: a function with a payload has all of its parameters there (R13.9). Nothing is copied or allocated, whatever the payload holds.
@@ -2711,15 +2710,15 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
   | Parameter `p` | Member of `Header_` | Argument |
   |---|---|---|
   | a number type, `bool`, an enum | the Rust type | `header_.p` |
-  | `string` | `&'a str` | `header_.p` |
-  | `ARRAY(T)` | `&'a [U]`, where `U` is the Rust type of `T` (R17.9) | `header_.p` |
+  | `string` | `Str<'a>` | `header_.p.as_str()` |
+  | `ARRAY(T)` | `Slice<'a, U>`, where `U` is the Rust type of `T` (R17.9) | `header_.p.as_slice()` |
   | `ARRAY(T, N)` | `[T; N]` | `&header_.p` |
   | a plain struct `S` | `S` | `&header_.p` |
   | an indirect struct `S` | `S<'a>` | `&header_.p` |
   | `OPTIONAL(T)` | `Option<&'a U>`, where `U` is the Rust type of `T` (R17.9) | `header_.p` |
 
   Without a payload, the arguments come from the raw parameters: `p != 0` for `bool`, `E(p)` for an enum, `p as i32` or `p as i64` for a signed number, and `p` itself for any other number.
-- **R17.37** For each export, `<interface>_glue.rs` declares the app's function: `safe fn __<name>(…)`, in an `unsafe extern "Rust"` block, where `<name>` is the export's generated name. It has the parameters and the result of the trait's function (R17.21). The macro `cobalt_<interface>_exports!` (R17.22) defines each of them, with `#[unsafe(no_mangle)]`, as a call of the trait's function of the app's type. It defines them in an unnamed `const` block, with the IDL parameter names and an underscore added. It writes a built-in type by its plain name, such as `u32`, `bool` and `&str`, and a generated type and the trait by their path from the binding crate: `$crate::<interface>::<name>`. The linker then connects the glue to the app's implementation.
+- **R17.37** For each export, `<interface>_glue.rs` declares the app's function: `safe fn __<name>(…)`, in an `unsafe extern "Rust"` block, where `<name>` is the export's generated name. It has the parameters and the result of the trait's function (R17.21). The macro `cobalt_<interface>_exports!` (R17.22) defines each of them, with `#[unsafe(no_mangle)]`, as a call of the trait's function of the app's type. It defines them in an unnamed `const` block, with the IDL parameter names and an underscore added. It writes a built-in type by its plain name, such as `u32`, `bool` and `&str`, a generated type and the trait by their path from the binding crate, `$crate::<interface>::<name>`, and a wire type as `$crate::Str` or `$crate::Slice`. The linker then connects the glue to the app's implementation.
 
 *Informative.* The arguments point into the payload, which lives until the glue function returns. The app's function takes them for any lifetime, so the compiler does not let it keep a `&str`, a slice or a struct (R17.23). What the app has to do, and what happens if it does not:
 
@@ -2748,7 +2747,7 @@ pub(crate) fn cobalt_app_on_suspend(will_resume: u32) {
 pub(crate) fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
     #[repr(C)]
     struct Header_<'a> {
-        url: &'a str,
+        url: Str<'a>,
     }
     const _: () = assert!(size_of::<Header_<'_>>() == 8 && align_of::<Header_<'_>>() == 4);
     // SAFETY: no other payload is alive. A call from the host takes its
@@ -2756,7 +2755,7 @@ pub(crate) fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
     let payload_ = unsafe { Payload::take(payload_size) };
     // SAFETY: `Header_` is the header of this export (R13.11).
     let header_ = unsafe { payload_.header::<Header_<'_>>() };
-    let result_ = __cobalt_app_on_deep_link(header_.url);
+    let result_ = __cobalt_app_on_deep_link(header_.url.as_str());
     result_ as u32
 }
 
@@ -2806,11 +2805,11 @@ In the same file, `new_cobalt_player_error_callback` is the glue of `ErrorCallba
 
 **Indirect structs**
 
-- **R17.40** The glue has no code for a struct or an enum. An indirect struct in a payload is the struct of the API (R17.10), as the host wrote it (R17.33): each of its strings and arrays is a `&str` or a `&[T]` field, with the address that the host wrote. That holds for a struct in the header, in another struct and in an array, and for a struct that another interface declares. `<interface>_glue.rs` names a struct only as the type of a parameter, or of a member of a header.
+- **R17.40** The glue has no code for a struct or an enum. An indirect struct in a payload is the struct of the API (R17.10), as the host wrote it (R17.33): each of its strings and arrays is a `Str` or a `Slice` field, with the address and the count that the host wrote. That holds for a struct in the header, in another struct and in an array, and for a struct that another interface declares. `<interface>_glue.rs` names a struct only as the type of a parameter, or of a member of a header.
 
 *Informative.* One struct serves in both directions: an import passes the app's struct at its own address (R17.30), and an export or a callback gets the struct in the payload, where the host wrote it. The C++ side has a second struct for a struct that the host sends (R16.9), because the host can't fill the guest's bytes with views of its own data: a host pointer has 64 bits, and an address of the guest 32.
 
-*Example.* `SessionKeyStatusesChangedCallback` of `drm` has a parameter `ARRAY(KeyInfo) keys`, and a `KeyInfo` has an array of bytes, `key_id`. The header has the array as a slice of the struct of the API, and the glue passes it on as it is. Each `CobaltDrmKeyInfo` of it has its `key_id` as a `&[u8]`, which the host wrote (Example 2 of 13.3). From `cobalt/wasm/gen/guest/drm_glue.rs`:
+*Example.* `SessionKeyStatusesChangedCallback` of `drm` has a parameter `ARRAY(KeyInfo) keys`, and a `KeyInfo` has an array of bytes, `key_id`. The header has the array as a `Slice` of the struct of the API, and the glue passes it on as a `&[CobaltDrmKeyInfo]`. Each `CobaltDrmKeyInfo` of it has its `key_id` as a `Slice<u8>`, which the host wrote (Example 2 of 13.3). From `cobalt/wasm/gen/guest/drm_glue.rs`:
 ```rust
 pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
     mut f_: impl FnMut(CobaltRuntimeHandle, &[u8], &[CobaltDrmKeyInfo<'_>]) + 'static,
@@ -2819,8 +2818,8 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
         #[repr(C)]
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
-            session_id: &'a [u8],
-            keys: &'a [CobaltDrmKeyInfo<'a>],
+            session_id: Slice<'a, u8>,
+            keys: Slice<'a, CobaltDrmKeyInfo<'a>>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -2828,7 +2827,7 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
         let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.drm_system, header_.session_id, header_.keys)
+        f_(header_.drm_system, header_.session_id.as_slice(), header_.keys.as_slice())
     };
     CobaltDrmSessionKeyStatusesChangedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }

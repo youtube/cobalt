@@ -370,15 +370,15 @@ header_.groups = {groups_, static_cast<uint32_t>(value.groups.size())};
 Chapter 17 of the specification defines the content of the Rust files. This chapter adds what a generator has to decide beyond it.
 
 - **G8.1** *`use` lines.* A generated file has a `use` line for each thing of another file that it uses, and for nothing else (R17.3). The lines for `core` come first, then those for the crate, each group sorted by path, with the names of one module in one line, in the order of rustfmt: a function or a macro, then a type, then a constant.
-- **G8.2** *`lib.rs`.* `lib.rs` declares the modules of the support code, which the option `--rust-support-modules` names (R5.19), in the order of their names, each with `#[allow(dead_code)]`. Then it declares the three modules of each interface that has declarations, in the order of the interfaces' names (R17.2).
+- **G8.2** *`lib.rs`.* `lib.rs` declares the modules of the support code, which the option `--rust-support-modules` names (R5.19), in the order of their names, each with `#[allow(dead_code)]`. If `wire` is one of them, it then has `pub use wire::{Slice, Str};`, which gives app code the two wire types (R17.2, R17.9). Then it declares the three modules of each interface that has declarations, in the order of the interfaces' names (R17.2).
 
   The support files are in the directory of `lib.rs`, or, with `--rust-support-dir=PATH`, in another one: the declaration of each support module then also has `#[path = "PATH/<module>.rs"]`. `PATH` is a path from the directory of `lib.rs`, with `/` between its parts; a `/` at its end is dropped. The generator refuses a `PATH` that is empty, that starts with `/`, or that has a `"`, a `\`, or a character that is not printable.
 
   With `--rust-support-dir=../../guest`, as for the source tree, the support code of `cobalt/wasm/gen/guest/lib.rs` starts like this:
 
   ```rust
-  // Support code. App code can't use it (R17.6). The interfaces of a build need
-  // not use all of it.
+  // Support code. Of it, app code uses the wire types only (R17.6). The
+  // interfaces of a build need not use all of it.
   #[allow(dead_code)]
   #[path = "../../guest/callbacks.rs"]
   mod callbacks;
@@ -387,7 +387,7 @@ Chapter 17 of the specification defines the content of the Rust files. This chap
   mod payload;
   ```
 - **G8.3** *The order in `<interface>.rs`:* as in the C++ header (G7.2): the constants and types in the order of the IDL file, the imports, and then the trait of the exports with the `pub use` of the macro.
-- **G8.4** *The order in `<interface>_raw.rs`:* the layout checks of the structs, the checks of the types that an `OPTIONAL` names (R17.27), the checks of the enums, the block of the Wasm imports, and the Wasm exports.
+- **G8.4** *The order in `<interface>_raw.rs`:* the layout checks of the structs, the checks of the types that an `OPTIONAL` names (R17.27), the block of the Wasm imports, and the Wasm exports.
 - **G8.5** *The order in `<interface>_glue.rs`:* the callback types, the imports, and then the exports: the declarations of the app's functions, the glue functions, and the macro. In `runtime_glue.rs`, the registries and the glue functions of the run functions (R17.41) come before the callback types.
 
 ## 9. The binding description

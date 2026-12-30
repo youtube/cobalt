@@ -33,6 +33,7 @@ use crate::drm::CobaltDrmSampleInfo;
 use crate::media::{CobaltMediaAudioStreamInfo, CobaltMediaType, CobaltMediaVideoStreamInfo};
 use crate::player_glue;
 use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
+use crate::wire::{Slice, Str};
 
 // Duration sentinel when total duration is unknown (e.g., live streams).
 pub const COBALT_PLAYER_NO_DURATION: i64 = -1;
@@ -182,7 +183,7 @@ pub struct CobaltPlayerInfo {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerExperimentalFeature<'a> {
-    pub key: &'a str,
+    pub key: Str<'a>,
     pub value: i64,
 }
 
@@ -208,7 +209,7 @@ impl CobaltPlayerSampleSideDataType {
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerSampleSideData<'a> {
     pub side_data_type: CobaltPlayerSampleSideDataType,
-    pub data: &'a [u8],
+    pub data: Slice<'a, u8>,
 }
 
 // Single encoded audio frame.

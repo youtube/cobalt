@@ -19,7 +19,6 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 
 use crate::runtime_raw;
-use crate::wire::Pair;
 
 // Allocates an 8-byte-aligned uninitialized block of at least `size` bytes.
 // Uninitialized memory is safe because the guest only reads bytes written by
@@ -95,10 +94,6 @@ impl Buffer {
     }
 }
 
-// `&str` must match `Pair` layout (address + byte length) used in payloads.
-const _: () =
-    assert!(size_of::<&str>() == size_of::<Pair>() && align_of::<&str>() == align_of::<Pair>());
-
 // Out of line, so that every header type shares one copy of the panic.
 #[cold]
 #[inline(never)]
@@ -109,9 +104,9 @@ fn panic_short_payload() -> ! {
 /// Host-to-guest call payload in guest linear memory, valid until the export or
 /// callback returns.
 ///
-/// The host writes strings and slices using the same `(address, count)` layout
-/// as `&str` and `&[T]`, so payload headers and nested structs are read
-/// directly as Rust types with zero copying.
+/// The host writes strings and slices as `(address, count)` pairs, the layout
+/// of `Str` and `Slice` (`wire.rs`), so payload headers and nested structs are
+/// read directly as Rust types with zero copying.
 pub struct Payload {
     // 8-byte-aligned start of the payload.
     base: *mut u8,

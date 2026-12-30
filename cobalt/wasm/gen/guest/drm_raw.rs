@@ -21,27 +21,21 @@
 use core::mem::offset_of;
 
 use crate::drm::{
-    CobaltDrmEncryptionPattern, CobaltDrmEncryptionScheme, CobaltDrmKeyInfo, CobaltDrmKeyStatus,
-    CobaltDrmSampleInfo, CobaltDrmSessionRequestType, CobaltDrmStatus, CobaltDrmSubSampleMapping,
+    CobaltDrmEncryptionPattern, CobaltDrmKeyInfo, CobaltDrmSampleInfo, CobaltDrmSubSampleMapping,
 };
-use crate::wire::assert_slice_layout;
 
-// Layouts of the structs: the size, the alignment, where each field is, and
-// that an array of the struct is passed as an address and a count
-// (`wire.rs`).
+// Layouts of the structs: the size, the alignment, and where each field is.
 const _: () = {
     assert!(
         size_of::<CobaltDrmSubSampleMapping>() == 8 && align_of::<CobaltDrmSubSampleMapping>() == 4
     );
     assert!(offset_of!(CobaltDrmSubSampleMapping, clear_byte_count) == 0);
     assert!(offset_of!(CobaltDrmSubSampleMapping, encrypted_byte_count) == 4);
-    assert_slice_layout::<CobaltDrmSubSampleMapping>(&[]);
 };
 const _: () = {
     assert!(size_of::<CobaltDrmKeyInfo>() == 12 && align_of::<CobaltDrmKeyInfo>() == 4);
     assert!(offset_of!(CobaltDrmKeyInfo, key_id) == 0);
     assert!(offset_of!(CobaltDrmKeyInfo, status) == 8);
-    assert_slice_layout::<CobaltDrmKeyInfo>(&[]);
 };
 const _: () = {
     assert!(
@@ -50,7 +44,6 @@ const _: () = {
     );
     assert!(offset_of!(CobaltDrmEncryptionPattern, crypt_byte_block) == 0);
     assert!(offset_of!(CobaltDrmEncryptionPattern, skip_byte_block) == 4);
-    assert_slice_layout::<CobaltDrmEncryptionPattern>(&[]);
 };
 const _: () = {
     assert!(size_of::<CobaltDrmSampleInfo>() == 36 && align_of::<CobaltDrmSampleInfo>() == 4);
@@ -59,14 +52,7 @@ const _: () = {
     assert!(offset_of!(CobaltDrmSampleInfo, initialization_vector) == 12);
     assert!(offset_of!(CobaltDrmSampleInfo, key_id) == 20);
     assert!(offset_of!(CobaltDrmSampleInfo, subsample_mapping) == 28);
-    assert_slice_layout::<CobaltDrmSampleInfo>(&[]);
 };
-
-// The enums: an array of the enum is passed as an address and a count too.
-const _: () = assert_slice_layout::<CobaltDrmSessionRequestType>(&[]);
-const _: () = assert_slice_layout::<CobaltDrmStatus>(&[]);
-const _: () = assert_slice_layout::<CobaltDrmKeyStatus>(&[]);
-const _: () = assert_slice_layout::<CobaltDrmEncryptionScheme>(&[]);
 
 // Imports: the Wasm imports of the guest module.
 #[link(wasm_import_module = "cobalt_drm")]

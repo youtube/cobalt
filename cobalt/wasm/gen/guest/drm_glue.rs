@@ -27,6 +27,7 @@ use crate::drm_raw;
 use crate::payload::Payload;
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
+use crate::wire::{Slice, Str};
 
 // ---- Callback types ----
 
@@ -56,10 +57,10 @@ pub(crate) fn new_cobalt_drm_session_update_request_callback(
             ticket: i32,
             status: CobaltDrmStatus,
             request_type: CobaltDrmSessionRequestType,
-            error_message: &'a str,
-            session_id: &'a [u8],
-            content: &'a [u8],
-            url: &'a str,
+            error_message: Str<'a>,
+            session_id: Slice<'a, u8>,
+            content: Slice<'a, u8>,
+            url: Str<'a>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 48 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -72,10 +73,10 @@ pub(crate) fn new_cobalt_drm_session_update_request_callback(
             header_.ticket,
             header_.status,
             header_.request_type,
-            header_.error_message,
-            header_.session_id,
-            header_.content,
-            header_.url,
+            header_.error_message.as_str(),
+            header_.session_id.as_slice(),
+            header_.content.as_slice(),
+            header_.url.as_str(),
         )
     };
     CobaltDrmSessionUpdateRequestCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
@@ -99,8 +100,8 @@ pub(crate) fn new_cobalt_drm_session_updated_callback(
             drm_system: CobaltRuntimeHandle,
             ticket: i32,
             status: CobaltDrmStatus,
-            error_message: &'a str,
-            session_id: &'a [u8],
+            error_message: Str<'a>,
+            session_id: Slice<'a, u8>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 28 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -112,8 +113,8 @@ pub(crate) fn new_cobalt_drm_session_updated_callback(
             header_.drm_system,
             header_.ticket,
             header_.status,
-            header_.error_message,
-            header_.session_id,
+            header_.error_message.as_str(),
+            header_.session_id.as_slice(),
         )
     };
     CobaltDrmSessionUpdatedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
@@ -135,8 +136,8 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
         #[repr(C)]
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
-            session_id: &'a [u8],
-            keys: &'a [CobaltDrmKeyInfo<'a>],
+            session_id: Slice<'a, u8>,
+            keys: Slice<'a, CobaltDrmKeyInfo<'a>>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -144,7 +145,7 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
         let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.drm_system, header_.session_id, header_.keys)
+        f_(header_.drm_system, header_.session_id.as_slice(), header_.keys.as_slice())
     };
     CobaltDrmSessionKeyStatusesChangedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
@@ -167,7 +168,7 @@ pub(crate) fn new_cobalt_drm_server_certificate_updated_callback(
             drm_system: CobaltRuntimeHandle,
             ticket: i32,
             status: CobaltDrmStatus,
-            error_message: &'a str,
+            error_message: Str<'a>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -175,7 +176,7 @@ pub(crate) fn new_cobalt_drm_server_certificate_updated_callback(
         let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.drm_system, header_.ticket, header_.status, header_.error_message)
+        f_(header_.drm_system, header_.ticket, header_.status, header_.error_message.as_str())
     };
     CobaltDrmServerCertificateUpdatedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
@@ -195,7 +196,7 @@ pub(crate) fn new_cobalt_drm_session_closed_callback(
         #[repr(C)]
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
-            session_id: &'a [u8],
+            session_id: Slice<'a, u8>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 12 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -203,7 +204,7 @@ pub(crate) fn new_cobalt_drm_session_closed_callback(
         let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.drm_system, header_.session_id)
+        f_(header_.drm_system, header_.session_id.as_slice())
     };
     CobaltDrmSessionClosedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }

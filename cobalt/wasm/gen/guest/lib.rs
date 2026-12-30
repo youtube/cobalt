@@ -22,8 +22,8 @@
 
 extern crate alloc;
 
-// Support code. App code can't use it (R17.6). The interfaces of a build need
-// not use all of it.
+// Support code. Of it, app code uses the wire types only (R17.6). The
+// interfaces of a build need not use all of it.
 #[allow(dead_code)]
 #[path = "../../guest/callbacks.rs"]
 mod callbacks;
@@ -33,6 +33,10 @@ mod payload;
 #[allow(dead_code)]
 #[path = "../../guest/wire.rs"]
 mod wire;
+
+// A string and an array as they are on the wire: the types of a field and of
+// an element (R17.9), which app code uses.
+pub use wire::{Slice, Str};
 
 // Generated, three files for each interface. App code sees `<interface>.rs`
 // only: `<interface>_raw.rs` and `<interface>_glue.rs` are private.

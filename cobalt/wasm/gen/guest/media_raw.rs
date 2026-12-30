@@ -21,17 +21,11 @@
 use core::mem::offset_of;
 
 use crate::media::{
-    CobaltMediaAudioCodec, CobaltMediaAudioCodingType, CobaltMediaAudioConfiguration,
-    CobaltMediaAudioConnector, CobaltMediaAudioFrameStorageType, CobaltMediaAudioSampleType,
-    CobaltMediaAudioStreamInfo, CobaltMediaColorMetadata, CobaltMediaMasteringMetadata,
-    CobaltMediaMatrixId, CobaltMediaPrimaryId, CobaltMediaRangeId, CobaltMediaTransferId,
-    CobaltMediaType, CobaltMediaVideoCodec, CobaltMediaVideoStreamInfo,
+    CobaltMediaAudioConfiguration, CobaltMediaAudioStreamInfo, CobaltMediaColorMetadata,
+    CobaltMediaMasteringMetadata, CobaltMediaVideoStreamInfo,
 };
-use crate::wire::assert_slice_layout;
 
-// Layouts of the structs: the size, the alignment, where each field is, and
-// that an array of the struct is passed as an address and a count
-// (`wire.rs`).
+// Layouts of the structs: the size, the alignment, and where each field is.
 const _: () = {
     assert!(
         size_of::<CobaltMediaMasteringMetadata>() == 40
@@ -47,7 +41,6 @@ const _: () = {
     assert!(offset_of!(CobaltMediaMasteringMetadata, white_point_chromaticity_y) == 28);
     assert!(offset_of!(CobaltMediaMasteringMetadata, luminance_max) == 32);
     assert!(offset_of!(CobaltMediaMasteringMetadata, luminance_min) == 36);
-    assert_slice_layout::<CobaltMediaMasteringMetadata>(&[]);
 };
 const _: () = {
     assert!(
@@ -68,7 +61,6 @@ const _: () = {
     assert!(offset_of!(CobaltMediaColorMetadata, matrix) == 84);
     assert!(offset_of!(CobaltMediaColorMetadata, range) == 88);
     assert!(offset_of!(CobaltMediaColorMetadata, custom_primary_matrix) == 92);
-    assert_slice_layout::<CobaltMediaColorMetadata>(&[]);
 };
 const _: () = {
     assert!(
@@ -81,7 +73,6 @@ const _: () = {
     assert!(offset_of!(CobaltMediaVideoStreamInfo, frame_width) == 20);
     assert!(offset_of!(CobaltMediaVideoStreamInfo, frame_height) == 24);
     assert!(offset_of!(CobaltMediaVideoStreamInfo, color_metadata) == 28);
-    assert_slice_layout::<CobaltMediaVideoStreamInfo>(&[]);
 };
 const _: () = {
     assert!(
@@ -92,7 +83,6 @@ const _: () = {
     assert!(offset_of!(CobaltMediaAudioConfiguration, latency) == 8);
     assert!(offset_of!(CobaltMediaAudioConfiguration, coding_type) == 16);
     assert!(offset_of!(CobaltMediaAudioConfiguration, number_of_channels) == 20);
-    assert_slice_layout::<CobaltMediaAudioConfiguration>(&[]);
 };
 const _: () = {
     assert!(
@@ -105,21 +95,7 @@ const _: () = {
     assert!(offset_of!(CobaltMediaAudioStreamInfo, samples_per_second) == 16);
     assert!(offset_of!(CobaltMediaAudioStreamInfo, bits_per_sample) == 20);
     assert!(offset_of!(CobaltMediaAudioStreamInfo, audio_specific_config) == 24);
-    assert_slice_layout::<CobaltMediaAudioStreamInfo>(&[]);
 };
-
-// The enums: an array of the enum is passed as an address and a count too.
-const _: () = assert_slice_layout::<CobaltMediaType>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaVideoCodec>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaAudioCodec>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaAudioConnector>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaAudioCodingType>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaAudioSampleType>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaAudioFrameStorageType>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaPrimaryId>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaTransferId>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaMatrixId>(&[]);
-const _: () = assert_slice_layout::<CobaltMediaRangeId>(&[]);
 
 // Imports: the Wasm imports of the guest module.
 #[link(wasm_import_module = "cobalt_media")]

@@ -62,22 +62,36 @@ class _File:
     self.use('crate::' + decl.interface.name, m.type_name(decl))
     return m.type_name(decl)
 
-  def type(self, t, lifetime):
+  def wire(self, name):
+    """`Str` or `Slice`: the type of a string or of an array as it is on
+        the wire (R17.9), which this file then uses."""
+    self.use('crate::wire', name)
+    return name
+
+  def type(self, t, lifetime, top=False):
     """The Rust type of a field or an element (R17.9). `lifetime` is
         "'a " inside a struct, and '' in a parameter, where the lifetime of a
-        reference is not written and that of a struct is `'_`."""
+        reference is not written and that of a struct is `'_`. With `top`,
+        the type is that of a parameter: a string or an array is a
+        reference there (R17.12), and a wire type everywhere else."""
     while isinstance(t, m.Alias):
       if t.decl.has_alias:
         return self.name(t.decl)
       t = t.target
     if isinstance(t, m.Prim):
       if t.name == 'string':
-        return '&%sstr' % lifetime
+        if top:
+          return '&%sstr' % lifetime
+        return '%s<%s>' % (self.wire('Str'), lifetime.strip() or "'_")
       return _NUMBER[t.name]
     if isinstance(t, m.FixedArray):
       return '[%s; %d]' % (self.type(t.element, lifetime), t.count)
     if isinstance(t, m.VarArray):
-      return '&%s[%s]' % (lifetime, self.type(t.element, lifetime))
+      element = self.type(t.element, lifetime)
+      if top:
+        return '&%s[%s]' % (lifetime, element)
+      return '%s<%s, %s>' % (self.wire('Slice'), lifetime.strip() or
+                             "'_", element)
     if isinstance(t, m.Optional):
       # A reference, or none: one address, which is 0 for none (R17.31).
       return 'Option<&%s%s>' % (lifetime, self.type(t.inner, lifetime))
@@ -95,7 +109,7 @@ class _File:
       return '&mut ' + self.type(t, '')
     if (m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
         m.is_optional(t)):
-      return self.type(t, '')
+      return self.type(t, '', top=True)
     return '&' + self.type(t, '')
 
   def result(self, decl):
@@ -224,13 +238,19 @@ class RustEmitter:
     lines += c.regen_lines('//! ', all_files=True)
     lines += ['#![no_std]', '', 'extern crate alloc;', '']
     lines += c.paragraph(
-        "Support code. App code can't use it (R17.6). The interfaces of "
-        'a build need not use all of it.')
+        'Support code. Of it, app code uses the wire types only (R17.6). '
+        'The interfaces of a build need not use all of it.')
     for module in self.support_modules:
       lines.append('#[allow(dead_code)]')
       if self.support_dir:
         lines.append('#[path = "%s/%s.rs"]' % (self.support_dir, module))
       lines.append('mod %s;' % module)
+    if 'wire' in self.support_modules:
+      lines.append('')
+      lines += c.paragraph(
+          'A string and an array as they are on the wire: the types of '
+          'a field and of an element (R17.9), which app code uses.')
+      lines.append('pub use wire::{Slice, Str};')
     lines.append('')
     lines += c.paragraph(
         'Generated, three files for each interface. App code sees '
@@ -371,17 +391,14 @@ class RustEmitter:
     glue = interface.name + '_glue'
     body = []
     structs = interface.of_kind('struct')
-    enums = interface.of_kind('enum')
     if structs:
       file.use('core::mem', 'offset_of')
       body.append('')
       body += c.paragraph(
-          'Layouts of the structs: the size, the alignment, where '
-          'each field is, and that an array of the struct is passed '
-          'as an address and a count (`wire.rs`).')
+          'Layouts of the structs: the size, the alignment, and where '
+          'each field is.')
     for decl in structs:
       name = file.name(decl)
-      file.use('crate::wire', 'assert_slice_layout')
       body += [
           'const _: () = {',
           'assert!(size_of::<%s>() == %d && align_of::<%s>() == %d);' %
@@ -390,7 +407,7 @@ class RustEmitter:
       for field in decl.fields:
         body.append('assert!(offset_of!(%s, %s) == %d);' %
                     (name, field.name, field.offset))
-      body += ['assert_slice_layout::<%s>(&[]);' % name, '};']
+      body.append('};')
     if interface.optional_types:
       file.use('crate::wire', 'assert_option_layout')
       body.append('')
@@ -401,15 +418,6 @@ class RustEmitter:
     for t in interface.optional_types:
       body.append('const _: () = assert_option_layout::<%s>();' %
                   file.type(t, ''))
-    if enums:
-      body.append('')
-      body += c.paragraph(
-          'The enums: an array of the enum is passed as an address '
-          'and a count too.')
-    for decl in enums:
-      file.use('crate::wire', 'assert_slice_layout')
-      body.append('const _: () = assert_slice_layout::<%s>(&[]);' %
-                  file.name(decl))
     if interface.imports:
       body += [
           '', '// Imports: the Wasm imports of the guest module.',
@@ -489,12 +497,17 @@ class RustEmitter:
     arguments = []
     for param in decl.params:
       t = param.type
-      # A scalar, a string, an array and an optional value are passed as
-      # they are, and a struct and a fixed-size array by reference.
-      by_value = (
-          m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
-          m.is_optional(t))
-      arguments.append('%sheader_.%s' % ('' if by_value else '&', param.name))
+      # A scalar and an optional value are passed as they are, a string and
+      # an array as the reference that their wire type gives, and a struct
+      # and a fixed-size array by reference.
+      if m.is_string(t):
+        arguments.append('header_.%s.as_str()' % param.name)
+      elif m.is_var_array(t):
+        arguments.append('header_.%s.as_slice()' % param.name)
+      elif m.is_scalar(t) or m.is_optional(t):
+        arguments.append('header_.%s' % param.name)
+      else:
+        arguments.append('&header_.%s' % param.name)
       members.append('%s: %s,' % (param.name, file.type(t, "'a ")))
     has_lifetime = any(m.is_indirect(param.type) for param in decl.params)
     header = "Header_<'_>" if has_lifetime else 'Header_'
@@ -655,6 +668,7 @@ class RustEmitter:
     macro = _File(self, interface, '')
     macro.name = lambda decl: '$crate::%s::%s' % (decl.interface.name,
                                                   m.type_name(decl))
+    macro.wire = lambda name: '$crate::' + name
     lines += [
         '',
         '/// Connects the exports of `%s` to the app\'s implementation. '

@@ -230,8 +230,9 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
     self.assertIn(
         'use core::mem::offset_of;\n\n'
         'use crate::demo::CobaltDemoItem;\n'
-        'use crate::demo_glue;\n'
-        'use crate::wire::assert_slice_layout;', raw_text)
+        'use crate::demo_glue;\n', raw_text)
+    # A struct of numbers uses nothing of `wire.rs`.
+    self.assertNotIn('crate::wire', raw_text)
 
     # In `demo_glue.rs`, the declaration of the app's function and the header
     # of the payload use both names, so both are in the `use` line. The macro
@@ -278,9 +279,8 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
     raw = rs['demo_raw.rs']
     self.assertTrue(
         raw.index('size_of::<CobaltDemoPlainStruct>()') < raw.index(
-            'assert_slice_layout::<CobaltDemoMode>') < raw.index(
-                '#[link(wasm_import_module = "cobalt_demo")]') < raw.index(
-                    'pub extern "C" fn cobalt_demo_exp_fn('))
+            '#[link(wasm_import_module = "cobalt_demo")]') < raw.index(
+                'pub extern "C" fn cobalt_demo_exp_fn('))
 
     glue = rs['demo_glue.rs']
     self.assertTrue(
@@ -352,15 +352,17 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         'pub(crate) fn cobalt_demo_on_event(payload_size: u32) -> u32 {\n'
         '#[repr(C)]\n'
         "struct Header_<'a> {\n"
-        "name: &'a str,\n"
+        # A string and an array of the header are the pairs that the host
+        # wrote, as wire types (R17.9).
+        "name: Str<'a>,\n"
         # An enum of the header has the layout of a `u32` (R17.8).
         's: CobaltDemoState,\n'
-        "infos: &'a [CobaltDemoInfo],\n"
+        "infos: Slice<'a, CobaltDemoInfo>,\n"
         '}\n',
         self.glue)
     # The host wrote the header with the addresses of the string and of the
-    # array (R13.11): the glue takes the payload, and reads the header as it
-    # is.
+    # array (R13.11): the glue takes the payload, reads the header as it is,
+    # and gives the app the string and the array as references.
     self.assertIn(
         'const _: () = assert!(size_of::<Header_<\'_>>() == 20 && '
         'align_of::<Header_<\'_>>() == 4);\n'
@@ -370,8 +372,8 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
         "let header_ = unsafe { payload_.header::<Header_<'_>>() };\n"
-        'let result_ = __cobalt_demo_on_event(header_.name, '
-        'header_.s, header_.infos);\n'
+        'let result_ = __cobalt_demo_on_event(header_.name.as_str(), '
+        'header_.s, header_.infos.as_slice());\n'
         'result_.0\n'
         '}\n', self.glue)
     self.assertIn(
@@ -449,8 +451,9 @@ class RustPayloadTest(unittest.TestCase):
         'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
         "let header_ = unsafe { payload_.header::<Header_<'_>>() };\n"
-        'let result_ = __cobalt_zoo_on_herd(&header_.herd, header_.herds, '
-        '&header_.outline);\n', self.files['zoo_glue.rs'])
+        'let result_ = __cobalt_zoo_on_herd(&header_.herd, '
+        'header_.herds.as_slice(), &header_.outline);\n',
+        self.files['zoo_glue.rs'])
     self.assertIn(
         'let payload_ = unsafe { Payload::take(payload_size) };\n'
         '// SAFETY: `Header_` is the header of this export (R13.11).\n'
@@ -466,6 +469,83 @@ class RustPayloadTest(unittest.TestCase):
     self.assertNotIn('// ---- Indirect structs', self.files['zoo_glue.rs'])
     self.assertNotIn('// ---- Plain types', self.files['zoo_glue.rs'])
     self.assertNotIn('impl CobaltZooHerd', self.files['zoo_glue.rs'])
+
+
+class RustWireTypesTest(unittest.TestCase):
+  """R17.9, R17.12, R17.31, R17.36: a string and an array are `Str` and
+      `Slice` of `wire.rs` in a field, in an element and in a header, and
+      references as a parameter."""
+
+  @classmethod
+  def setUpClass(cls):
+    model, _ = testing_util.analyze_zoo()
+    cls.files = emit_rust.RustEmitter(model,
+                                      ('callbacks', 'payload', 'wire')).files()
+
+  def test_fields_and_elements_are_wire_types(self):
+    api = self.files['zoo.rs']
+    self.assertIn('use crate::wire::{Slice, Str};', _use_lines(api))
+    self.assertIn(
+        "pub members: Slice<'a, Str<'a>>,\n"
+        "pub groups: Slice<'a, Slice<'a, Str<'a>>>,\n", api)
+    self.assertIn(
+        "pub name: Str<'a>,\n"
+        "pub points: Slice<'a, CobaltShapesPoint>,\n"
+        "pub chunks: Slice<'a, Slice<'a, u8>>,\n", self.files['shapes.rs'])
+
+  def test_a_parameter_is_a_reference_and_its_elements_are_wire_types(self):
+    api = self.files['zoo.rs']
+    # Of an import, of an export and of a callback type.
+    self.assertIn(
+        "pub fn cobalt_zoo_set_names(names: &[Str<'_>], "
+        "groups: &[Slice<'_, Str<'_>>], "
+        "cube: &[Slice<'_, Slice<'_, Str<'_>>>]) {\n", api)
+    self.assertIn(
+        "fn cobalt_zoo_on_names(names: &[Str<'_>], "
+        "groups: &[Slice<'_, Str<'_>>], "
+        "cube: &[Slice<'_, Slice<'_, Str<'_>>>], bias: i32) -> i64;\n", api)
+    self.assertIn(
+        "pub fn new(f: impl FnMut(&[Str<'_>], CobaltZooMood, "
+        "&CobaltZooCage) -> bool + 'static) -> CobaltZooNamesCallback {\n", api)
+
+  def test_header_has_wire_types_and_the_glue_gives_references(self):
+    glue = self.files['zoo_glue.rs']
+    self.assertIn(
+        "struct Header_<'a> {\n"
+        "names: Slice<'a, Str<'a>>,\n"
+        "groups: Slice<'a, Slice<'a, Str<'a>>>,\n"
+        "cube: Slice<'a, Slice<'a, Slice<'a, Str<'a>>>>,\n"
+        'bias: i32,\n'
+        '}\n', glue)
+    self.assertIn(
+        'let result_ = __cobalt_zoo_on_names(header_.names.as_slice(), '
+        'header_.groups.as_slice(), header_.cube.as_slice(), '
+        'header_.bias);\n', glue)
+
+  def test_macro_of_the_exports_names_the_wire_types_from_the_crate(self):
+    self.assertIn(
+        "fn __cobalt_zoo_on_names(names_: &[$crate::Str<'_>], "
+        "groups_: &[$crate::Slice<'_, $crate::Str<'_>>], "
+        "cube_: &[$crate::Slice<'_, $crate::Slice<'_, $crate::Str<'_>>>], "
+        'bias_: i32) -> i64 {\n', self.files['zoo_glue.rs'])
+
+  def test_lib_gives_the_wire_types_to_app_code(self):
+    self.assertIn(
+        'mod wire;\n'
+        '\n'
+        '// A string and an array as they are on the wire: the types of a '
+        'field and of\n'
+        '// an element (R17.9), which app code uses.\n'
+        'pub use wire::{Slice, Str};\n', self.files['lib.rs'])
+    # A crate with no support code has no `wire` to name.
+    model, _ = testing_util.analyze_zoo()
+    self.assertNotIn('pub use wire',
+                     emit_rust.RustEmitter(model).files()['lib.rs'])
+
+  def test_no_file_checks_the_layout_of_a_reference(self):
+    for name, text in self.files.items():
+      self.assertNotIn('assert_slice_layout', text, name)
+      self.assertNotIn('assert_str_layout', text, name)
 
 
 class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
@@ -809,7 +889,7 @@ class RustOptionalTest(unittest.TestCase):
   def test_optional_fields_are_options_of_references(self):
     self.assertIn(
         "pub struct CobaltDemoTrack<'a> {\n"
-        "pub label: &'a str,\n"
+        "pub label: Str<'a>,\n"
         "pub key: Option<&'a CobaltDemoKeyInfo<'a>>,\n"
         "pub config: Option<&'a CobaltDemoConfig>,\n"
         "pub matrix: Option<&'a CobaltDemoMatrix>,\n"
@@ -831,11 +911,9 @@ class RustOptionalTest(unittest.TestCase):
         '-> CobaltDemoTrackCallback {\n', self.api)
 
   def test_layout_checks_of_the_types_that_an_optional_names_r17_27(self):
-    self.assertIn(
-        'use crate::wire::{assert_option_layout, assert_slice_layout};\n',
-        self.raw)
+    self.assertIn('use crate::wire::assert_option_layout;\n', self.raw)
     # Each type once, in the order of its first use: after the structs,
-    # and before the enums.
+    # and before the imports.
     self.assertIn(
         '\n'
         '// The types that an OPTIONAL of this interface names: a reference '
@@ -847,8 +925,7 @@ class RustOptionalTest(unittest.TestCase):
         "const _: () = assert_option_layout::<CobaltDemoTrack<'_>>();\n"
         'const _: () = assert_option_layout::<[CobaltDemoStatus; 2]>();\n'
         '\n'
-        '// The enums: an array of the enum is passed as an address and a '
-        'count too.\n', self.raw)
+        '// Imports: the Wasm imports of the guest module.\n', self.raw)
     self.assertIn(
         'assert!(size_of::<CobaltDemoTrack>() == 20 && '
         'align_of::<CobaltDemoTrack>() == 4);\n'

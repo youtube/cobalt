@@ -29,6 +29,7 @@ use crate::player::{
 use crate::player_raw;
 use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 use crate::runtime_glue;
+use crate::wire::Str;
 
 // ---- Callback types ----
 
@@ -72,7 +73,7 @@ pub(crate) fn new_cobalt_player_error_callback(
         struct Header_<'a> {
             player: CobaltRuntimeHandle,
             error: CobaltPlayerError,
-            message: &'a str,
+            message: Str<'a>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 16 && align_of::<Header_<'_>>() == 4);
         // SAFETY: no other payload is alive. A call from the host takes its
@@ -80,7 +81,7 @@ pub(crate) fn new_cobalt_player_error_callback(
         let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.player, header_.error, header_.message)
+        f_(header_.player, header_.error, header_.message.as_str())
     };
     CobaltPlayerErrorCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
