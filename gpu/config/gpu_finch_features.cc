@@ -161,6 +161,26 @@ BASE_FEATURE(kCobaltKeepWebGLContextsOnBackground,
              "CobaltKeepWebGLContextsOnBackground",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, replaces the 2 MB Ganesh (Skia GPU) resource cache budget that
+// Cobalt uses in low-end device mode, which Cobalt turns on by default (see
+// skia_limits.cc). Skia's atlas pages count against this budget and can't be
+// purged while in use (a 2 MB A8 glyph atlas page and a 4 MB small-path atlas
+// page), so with 2 MB the cache stays over budget, and Skia frees and
+// re-creates scratch resources (saveLayer layers, stencil buffers, masks) for
+// every raster task. The parameter lets Finch compare budgets without a binary
+// change.
+BASE_FEATURE(kCobaltGaneshResourceCacheLimit,
+             "CobaltGaneshResourceCacheLimit",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Budget in MB while kCobaltGaneshResourceCacheLimit is enabled. Values above
+// 256 MB are capped. Non-positive values keep the 2 MB default.
+BASE_FEATURE_PARAM(int,
+                   kCobaltGaneshResourceCacheLimitMb,
+                   &kCobaltGaneshResourceCacheLimit,
+                   "CobaltGaneshResourceCacheLimit_mb",
+                   16);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, uses Android SurfaceControl for the display compositor with
 // Starboard media, removes the primary UI plane, and releases VizBufferQueue UI
