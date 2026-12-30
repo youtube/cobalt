@@ -395,6 +395,10 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
           host_impl_->tile_manager_
               .TakePendingCheckerInvalidationsForDirectPicture();
       if (!direct_settled_checker_images.empty()) {
+        // A tiling can still be caching in texture after its layer returned to
+        // direct quads. Update it now, since the invalidation that would
+        // replace its checkered tiles has just been consumed.
+        host_impl_->active_tree_->set_needs_update_tiles();
         host_impl_->tile_priorities_dirty_ = true;
       }
     } else {
