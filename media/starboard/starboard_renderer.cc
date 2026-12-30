@@ -913,6 +913,13 @@ void StarboardRenderer::CreatePlayerBridge() {
                  " valid SbPlayerBridge - \""
               << error_message << "\"";
 
+    // Report the reason to MediaLog so that it shows up in MediaError.message.
+    // Mojo's Initialize() reply carries only a bool, so the status message
+    // below never reaches the web app. See b/375271948.
+    if (!error_message.empty()) {
+      MEDIA_LOG(ERROR, media_log_) << error_message;
+    }
+
     state_ = STATE_ERROR;
     std::move(init_cb_).Run(PipelineStatus(
         DECODER_ERROR_NOT_SUPPORTED,
