@@ -39,11 +39,14 @@ auto TextIs(std::string_view text) {
 
 class LogForwarderTest : public testing::Test {
  protected:
-  LogForwarderTest() { Start(); }
+  LogForwarderTest() {
+    LogForwarder::GetInstance().Start();
+    SetSink();
+  }
   ~LogForwarderTest() override { LogForwarder::GetInstance().Stop(); }
 
-  void Start() {
-    LogForwarder::GetInstance().Start(base::BindRepeating(
+  void SetSink() {
+    LogForwarder::GetInstance().SetSink(base::BindRepeating(
         &LogForwarderTest::OnEntries, base::Unretained(this)));
   }
 
@@ -55,17 +58,14 @@ class LogForwarderTest : public testing::Test {
 
   void Flush() { task_environment_.FastForwardBy(base::Seconds(1)); }
 
-  virtual void OnEntries(std::vector<LogForwarder::Entry> entries,
-                         size_t dropped) {
+  virtual void OnEntries(std::vector<LogForwarder::Entry> entries) {
     entries_.insert(entries_.end(), std::make_move_iterator(entries.begin()),
                     std::make_move_iterator(entries.end()));
-    dropped_ += dropped;
   }
 
   base::test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   std::vector<LogForwarder::Entry> entries_;
-  size_t dropped_ = 0;
 };
 
 TEST_F(LogForwarderTest, ForwardsLogMacro) {
@@ -102,9 +102,9 @@ TEST_F(LogForwarderTest, DropsOldestLinesWhenFull) {
     Log(base::NumberToString(i));
   }
   Flush();
-  ASSERT_EQ(entries_.size(), LogForwarder::kMaxQueuedEntries);
-  EXPECT_EQ(entries_[0].text, "3");
-  EXPECT_EQ(dropped_, 3u);
+  ASSERT_EQ(entries_.size(), LogForwarder::kMaxQueuedEntries + 1);
+  EXPECT_EQ(entries_[0].text, "3 log lines dropped");
+  EXPECT_EQ(entries_[1].text, "3");
 }
 
 TEST_F(LogForwarderTest, CleansUpText) {
@@ -117,6 +117,19 @@ TEST_F(LogForwarderTest, CleansUpText) {
                                  "...")));
 }
 
+TEST_F(LogForwarderTest, KeepsLinesUntilThereIsASink) {
+  LogForwarder::GetInstance().Stop();
+  LogForwarder::GetInstance().Start();
+  Log("early");
+  Flush();
+  EXPECT_TRUE(entries_.empty());
+
+  SetSink();
+  Log("late");
+  Flush();
+  EXPECT_THAT(entries_, ElementsAre(TextIs("early"), TextIs("late")));
+}
+
 TEST_F(LogForwarderTest, StopsAndRestarts) {
   Log("discarded");
   LogForwarder::GetInstance().Stop();
@@ -124,7 +137,8 @@ TEST_F(LogForwarderTest, StopsAndRestarts) {
   Flush();
   EXPECT_TRUE(entries_.empty());
 
-  Start();
+  LogForwarder::GetInstance().Start();
+  SetSink();
   Log("captured");
   Flush();
   EXPECT_THAT(entries_, ElementsAre(TextIs("captured")));
@@ -132,10 +146,9 @@ TEST_F(LogForwarderTest, StopsAndRestarts) {
 
 class LogForwarderLoggingSinkTest : public LogForwarderTest {
  protected:
-  void OnEntries(std::vector<LogForwarder::Entry> entries,
-                 size_t dropped) override {
+  void OnEntries(std::vector<LogForwarder::Entry> entries) override {
     Log("from the sink");
-    LogForwarderTest::OnEntries(std::move(entries), dropped);
+    LogForwarderTest::OnEntries(std::move(entries));
   }
 };
 
