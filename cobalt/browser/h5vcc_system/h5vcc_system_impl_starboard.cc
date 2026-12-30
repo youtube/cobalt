@@ -19,6 +19,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/compiler_specific.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/notreached.h"
@@ -85,6 +86,9 @@ const StarboardExtensionLowMemoryKillApi* GetLowMemoryKillExtension(
   return ext;
 }
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 std::optional<bool> GetWasLowMemoryKilledShared() {
   const auto* ext = GetLowMemoryKillExtension(1);
   if (!ext || !ext->WasLowMemoryKilled) {
@@ -126,6 +130,9 @@ std::optional<int64_t> ToOptionalMemoryBytes(int64_t value) {
   return static_cast<int64_t>(value);
 }
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 mojom::LowMemoryKillDetailsPtr GetLowMemoryKillDetailsShared(
     const StarboardExtensionLowMemoryKillApi* ext) {
   SbLowMemoryKillDetails sb_details{};

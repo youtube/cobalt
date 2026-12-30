@@ -77,6 +77,11 @@ off_t GetIcuDataLength(const std::string& data_path) {
 }
 
 // Memory-maps the ICU data file and returns a pointer to the mapped region.
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+#if defined(__clang__)
+[[clang::no_sanitize("cfi-icall")]]
+#endif
 void* MmapIcuData(const std::string& data_path, off_t length) {
   // Map through the platform if it can, e.g. straight from an Android APK,
   // where open() would copy the whole file out of the APK first.
@@ -84,7 +89,7 @@ void* MmapIcuData(const std::string& data_path, off_t length) {
       SbSystemGetExtension(kCobaltExtensionMemoryMappedFileName));
   if (mmap_api &&
       strcmp(mmap_api->name, kCobaltExtensionMemoryMappedFileName) == 0 &&
-      mmap_api->version >= 1) {
+      mmap_api->version >= 1 && mmap_api->MemoryMapFile) {
     if (void* icu_data = mmap_api->MemoryMapFile(
             nullptr, data_path.c_str(), kSbMemoryMapProtectRead, 0, length)) {
       return icu_data;

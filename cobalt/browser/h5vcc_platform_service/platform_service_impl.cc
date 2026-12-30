@@ -14,10 +14,12 @@
 
 #include "cobalt/browser/h5vcc_platform_service/platform_service_impl.h"
 
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
 
+#include "base/compiler_specific.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -44,6 +46,22 @@ constexpr uint64_t kMaxMessageLength =
 
 const CobaltExtensionPlatformServiceApi* g_api_for_testing = nullptr;
 
+const CobaltExtensionPlatformServiceApi* ValidatePlatformServiceApi(
+    const CobaltExtensionPlatformServiceApi* api) {
+  if (!api) {
+    return nullptr;
+  }
+  if (!api->name ||
+      std::strcmp(api->name, kCobaltExtensionPlatformServiceName) != 0 ||
+      api->version < 1 || !api->Has || !api->Open || !api->Close ||
+      !api->Send) {
+    LOG(WARNING) << "The platform service extension is invalid or incomplete "
+                 << "on this platform";
+    return nullptr;
+  }
+  return api;
+}
+
 void RecordOpenMetrics(bool success, base::TimeDelta duration) {
   base::UmaHistogramBoolean("Cobalt.PlatformService.Open.Success", success);
   base::UmaHistogramMicrosecondsTimes("Cobalt.PlatformService.Open.DurationUs",
@@ -55,6 +73,34 @@ void RecordSendMetrics(PlatformServiceSendStatus status,
   base::UmaHistogramEnumeration("Cobalt.PlatformService.Send.Status", status);
   base::UmaHistogramMicrosecondsTimes("Cobalt.PlatformService.Send.DurationUs",
                                       duration);
+}
+
+// CFI checks are disabled for the Starboard extension helpers below because
+// they call function pointers provided by the Starboard library, which cannot
+// be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
+void CallPlatformServiceClose(const CobaltExtensionPlatformServiceApi* api,
+                              CobaltExtensionPlatformService service) {
+  api->Close(service);
+}
+
+NO_SANITIZE("cfi-icall")
+CobaltExtensionPlatformService CallPlatformServiceOpen(
+    const CobaltExtensionPlatformServiceApi* api,
+    void* context,
+    const char* name,
+    ReceiveMessageCallback receive_callback) {
+  return api->Open(context, name, receive_callback);
+}
+
+NO_SANITIZE("cfi-icall")
+void* CallPlatformServiceSend(const CobaltExtensionPlatformServiceApi* api,
+                              CobaltExtensionPlatformService service,
+                              const void* data,
+                              uint64_t length,
+                              uint64_t* output_length,
+                              bool* invalid_state) {
+  return api->Send(service, data, length, output_length, invalid_state);
 }
 
 // Adapts PlatformServiceImpl to
@@ -89,7 +135,7 @@ class DocumentPlatformService
 const CobaltExtensionPlatformServiceApi*
 PlatformServiceImpl::GetPlatformServiceApi() {
   if (g_api_for_testing) {
-    return g_api_for_testing;
+    return ValidatePlatformServiceApi(g_api_for_testing);
   }
   static const CobaltExtensionPlatformServiceApi* s_api = []() {
     auto api = static_cast<const CobaltExtensionPlatformServiceApi*>(
@@ -97,8 +143,9 @@ PlatformServiceImpl::GetPlatformServiceApi() {
     if (!api) {
       LOG(WARNING) << "The platform service extension is not implemented on "
                    << "this platform";
+      return static_cast<const CobaltExtensionPlatformServiceApi*>(nullptr);
     }
-    return api;
+    return ValidatePlatformServiceApi(api);
   }();
   return s_api;
 }
@@ -194,7 +241,10 @@ PlatformServiceImpl::~PlatformServiceImpl() {
   if (CobaltExtensionPlatformServiceIsValid(platform_service_)) {
     const CobaltExtensionPlatformServiceApi* api = GetPlatformServiceApi();
     if (api) {
-      api->Close(platform_service_);
+      CallPlatformServiceClose(api, platform_service_);
+    } else {
+      LOG(ERROR) << "Cannot close Starboard service " << service_name_
+                 << ": platform service Close() is unavailable";
     }
   }
 }
@@ -210,9 +260,9 @@ bool PlatformServiceImpl::OpenStarboardService() {
     return false;
   }
 
-  CobaltExtensionPlatformService service =
-      api->Open(this, service_name_.c_str(),
-                &PlatformServiceImpl::StarboardReceiveMessageCallback);
+  CobaltExtensionPlatformService service = CallPlatformServiceOpen(
+      api, this, service_name_.c_str(),
+      &PlatformServiceImpl::StarboardReceiveMessageCallback);
 
   if (!CobaltExtensionPlatformServiceIsValid(service)) {
     LOG(ERROR) << "Failed to open Starboard service: " << service_name_;
@@ -264,9 +314,9 @@ void PlatformServiceImpl::Send(base::span<const uint8_t> data,
   bool invalid_state = false;
 
   const std::unique_ptr<uint8_t, base::FreeDeleter> response_ptr(
-      static_cast<uint8_t*>(api->Send(platform_service_, data.data(),
-                                      data.size(), &output_length,
-                                      &invalid_state)));
+      static_cast<uint8_t*>(CallPlatformServiceSend(
+          api, platform_service_, data.data(), data.size(), &output_length,
+          &invalid_state)));
 
   if (invalid_state) {
     std::string error_message = "Starboard service in invalid state";
