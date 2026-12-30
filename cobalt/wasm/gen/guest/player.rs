@@ -40,17 +40,23 @@ pub const COBALT_PLAYER_NO_DURATION: i64 = -1;
 // Decoder input readiness.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerDecoderState(pub u32);
+pub struct CobaltPlayerDecoderState(pub(crate) u32);
 
 impl CobaltPlayerDecoderState {
     // Decoder is ready for more samples.
     pub const NEEDS_DATA: Self = Self(0);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Playback lifecycle state.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerState(pub u32);
+pub struct CobaltPlayerState(pub(crate) u32);
 
 impl CobaltPlayerState {
     // Newly created; awaiting seek() to start prerolling.
@@ -64,11 +70,17 @@ impl CobaltPlayerState {
     pub const END_OF_STREAM: Self = Self(3);
     // Destroyed (never reported; no callbacks run after destroy()).
     pub const DESTROYED: Self = Self(4);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerError(pub u32);
+pub struct CobaltPlayerError(pub(crate) u32);
 
 impl CobaltPlayerError {
     // Media decode failure or other fatal playback error described in the
@@ -78,6 +90,12 @@ impl CobaltPlayerError {
     // concealed). The player stops and all subsequent imports become no-ops;
     // destroy it and create a new player when ready to retry.
     pub const CAPABILITY_CHANGED: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Result of write_audio_samples(), write_video_samples() and
@@ -85,7 +103,7 @@ impl CobaltPlayerError {
 // and that the player is unchanged: a report of the decoder stays unanswered.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerWriteResult(pub u32);
+pub struct CobaltPlayerWriteResult(pub(crate) u32);
 
 impl CobaltPlayerWriteResult {
     // The player is in an error state (see ErrorCallback) and takes no writes.
@@ -103,12 +121,18 @@ impl CobaltPlayerWriteResult {
     pub const NO_STREAM: Self = Self(5);
     // The end of the stream was already written: seek() resets it.
     pub const END_OF_STREAM_WRITTEN: Self = Self(6);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // How decoded video frames are composited.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerOutputMode(pub u32);
+pub struct CobaltPlayerOutputMode(pub(crate) u32);
 
 impl CobaltPlayerOutputMode {
     // Player produces a texture that the client draws each frame.
@@ -118,6 +142,12 @@ impl CobaltPlayerOutputMode {
     pub const PUNCH_OUT: Self = Self(1);
     // No/invalid output mode.
     pub const INVALID: Self = Self(2);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Snapshot of current playback state.
@@ -159,12 +189,18 @@ pub struct CobaltPlayerExperimentalFeature<'a> {
 // Format of video sample side data.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltPlayerSampleSideDataType(pub u32);
+pub struct CobaltPlayerSampleSideDataType(pub(crate) u32);
 
 impl CobaltPlayerSampleSideDataType {
     // Matroska/WebM BlockAdditional: 8-byte big-endian BlockAddID followed by
     // the BlockAdditional payload.
     pub const MATROSKA_BLOCK_ADDITIONAL: Self = Self(0);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Optional binary side data attached to a video sample.

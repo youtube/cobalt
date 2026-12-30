@@ -38,19 +38,25 @@ pub const COBALT_DRM_INITIALIZATION_VECTOR_MAX_SIZE: u32 = 16;
 // Session request type, matching EME MediaKeyMessageType.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmSessionRequestType(pub u32);
+pub struct CobaltDrmSessionRequestType(pub(crate) u32);
 
 impl CobaltDrmSessionRequestType {
     pub const LICENSE_REQUEST: Self = Self(0);
     pub const LICENSE_RENEWAL: Self = Self(1);
     pub const LICENSE_RELEASE: Self = Self(2);
     pub const INDIVIDUALIZATION_REQUEST: Self = Self(3);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Result of a DRM session operation, matching EME error names.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmStatus(pub u32);
+pub struct CobaltDrmStatus(pub(crate) u32);
 
 impl CobaltDrmStatus {
     pub const SUCCESS: Self = Self(0);
@@ -60,12 +66,18 @@ impl CobaltDrmStatus {
     pub const QUOTA_EXCEEDED_ERROR: Self = Self(4);
     // Unspecified error.
     pub const UNKNOWN_ERROR: Self = Self(5);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Media key status, matching EME MediaKeyStatus.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmKeyStatus(pub u32);
+pub struct CobaltDrmKeyStatus(pub(crate) u32);
 
 impl CobaltDrmKeyStatus {
     pub const USABLE: Self = Self(0);
@@ -75,6 +87,12 @@ impl CobaltDrmKeyStatus {
     pub const DOWNSCALED: Self = Self(4);
     pub const PENDING: Self = Self(5);
     pub const ERROR: Self = Self(6);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Clear and encrypted byte counts for a single subsample (clear bytes precede
@@ -99,11 +117,17 @@ pub struct CobaltDrmKeyInfo<'a> {
 // Sample encryption scheme per ISO/IEC 23001-7.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmEncryptionScheme(pub u32);
+pub struct CobaltDrmEncryptionScheme(pub(crate) u32);
 
 impl CobaltDrmEncryptionScheme {
     pub const AES_CTR: Self = Self(0);
     pub const AES_CBC: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Sample encryption pattern per ISO/IEC 23001-7.

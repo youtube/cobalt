@@ -323,13 +323,19 @@ class RustEmitter:
       lines = doc + [
           '#[repr(transparent)]',
           '#[derive(Clone, Copy, PartialEq, Eq, Debug)]',
-          'pub struct %s(pub u32);' % name, '',
+          'pub struct %s(pub(crate) u32);' % name, '',
           'impl %s {' % name
       ]
       for item in decl.enumerators:
         lines += c.comment_lines(item.doc)
         lines.append('pub const %s: Self = Self(%d);%s' %
                      (item.name, item.value, self._trailing(item)))
+      # The field is not public: app code reads the number, and can't make a
+      # value of a number (R17.11).
+      lines += [
+          '', '// The number of the value, as it is on the wire.', '#[inline]',
+          'pub const fn raw(self) -> u32 {', 'self.0', '}'
+      ]
       return lines + ['}']
     if decl.kind == 'struct':
       lifetime = '' if decl.is_plain else "<'a>"

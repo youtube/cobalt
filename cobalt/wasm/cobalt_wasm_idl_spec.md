@@ -2395,7 +2395,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 | IDL declaration | Rust |
 |---|---|
 | constant | a `pub const` of the matching type; `&str` for a `string` constant. A constant whose type is a typedef has the built-in type that the typedef names, and not the alias (R6.19). |
-| enum | a `#[repr(transparent)]` struct with one public `u32` field: `pub struct E(pub u32);`. It derives `Clone`, `Copy`, `PartialEq`, `Eq` and `Debug`. An `impl E` block has one `pub const` of the type `E` for each enumerator, with the name of 5.5, in the order of the IDL file: `pub const PRESENTING: Self = Self(2);`. |
+| enum | a `#[repr(transparent)]` struct with one `u32` field, which only the crate of the binding can name: `pub struct E(pub(crate) u32);`. It derives `Clone`, `Copy`, `PartialEq`, `Eq` and `Debug`. An `impl E` block has one `pub const` of the type `E` for each enumerator, with the name of 5.5, in the order of the IDL file: `pub const PRESENTING: Self = Self(2);`. After them it has `pub const fn raw(self) -> u32`, which gives the number, and is `#[inline]`. |
 | typedef of a number type, `bool` or `ARRAY(T, N)`, or of another such typedef | a type alias (`pub type`) |
 | typedef of `ARRAY(T)`, or of another such typedef | no type of its own: wherever it is used, the generated code writes the type it names |
 | plain struct | a `#[repr(C)]` struct with the same fields in the same order. It derives `Clone`, `Copy` and `Debug`. |
@@ -2415,7 +2415,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 
   `'a` is the one lifetime parameter of the struct that has the field.
 - **R17.10** A generated struct, plain or indirect, has exactly the layout of Part III. In an indirect struct, a `&'a str` or a `&'a [T]` field is in the place of the pair of 11.3, and an `Option<&'a T>` field in the place of the address of 11.5 (R17.31). The generated code checks the layout of every struct at compile time (R17.27).
-- **R17.11** Every `u32` is a valid value of the generated type of an enum (R6.10). App code reads the number as `e.0`, and makes a value of any number as `E(n)`. The type derives `PartialEq` and `Eq`, so its constants can be the patterns of a `match`. Such a `match` needs a `_` arm.
+- **R17.11** Every `u32` is a valid value of the generated type of an enum (R6.10). App code reads the number with `e.raw()`. It can't make a value of a number: the field is not public, so the values that app code has are the constants of the type and the values that the host gave it. So app code that has no `unsafe` sends only declared values (R6.10), and values that the host has sent. The type derives `PartialEq` and `Eq`, so its constants can be the patterns of a `match`. Such a `match` needs a `_` arm.
 
 *Example.* An indirect struct, an enum and a plain struct, from `cobalt/wasm/gen/guest/drm.rs`. `drm.widl` has `typedef ARRAY(uint8_t) KeyId;`, which gets no type of its own: the field `KeyId key_id` of `KeyInfo` is a `&'a [u8]`.
 ```rust
@@ -2430,11 +2430,17 @@ pub struct CobaltDrmKeyInfo<'a> {
 // The encryption scheme of a sample, as ISO/IEC 23001 part 7 defines it.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmEncryptionScheme(pub u32);
+pub struct CobaltDrmEncryptionScheme(pub(crate) u32);
 
 impl CobaltDrmEncryptionScheme {
     pub const AES_CTR: Self = Self(0);
     pub const AES_CBC: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // The encryption pattern of a sample, as ISO/IEC 23001 part 7 defines it.

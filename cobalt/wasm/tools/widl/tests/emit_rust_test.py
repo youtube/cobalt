@@ -270,7 +270,7 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
         'pub const COBALT_DEMO_C2: u32 = 2;', api)
     self.assertTrue(
         api.index('pub const COBALT_DEMO_C1') < api.index(
-            'pub struct CobaltDemoMode(pub u32);') < api.index(
+            'pub struct CobaltDemoMode(pub(crate) u32);') < api.index(
                 'pub fn cobalt_demo_imp_fn(') < api.index(
                     'pub trait CobaltDemoExports {') < api.index(
                         'pub use crate::cobalt_demo_exports;'))
@@ -338,9 +338,10 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
     api = self.files['demo.rs']
     self.assertIn('#[inline]\npub fn cobalt_demo_stop() {\n', api)
     self.assertIn('#[inline]\npub(crate) fn cobalt_demo_stop() {\n', self.glue)
-    # The three imports, and nothing else.
+    # The three imports, and `raw()` of the one enum (R17.11): nothing else.
     self.assertEqual(api.count('#[inline]\npub fn cobalt_demo_'), 3)
-    self.assertEqual(api.count('#[inline'), 3)
+    self.assertEqual(api.count('#[inline]\npub const fn raw('), 1)
+    self.assertEqual(api.count('#[inline'), 4)
     self.assertEqual(
         self.glue.count('#[inline]\npub(crate) fn cobalt_demo_'), 3)
     self.assertEqual(self.glue.count('#[inline'), 3)
@@ -525,16 +526,25 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     rs = emit_rust.RustEmitter(mod).files()
 
     # An enum is a `u32` with a constant for each enumerator, named as in the
-    # IDL file: `SELF` is a valid name.
+    # IDL file: `SELF` is a valid name. The field is not public: app code reads
+    # the number with `raw()`, and can't make a value of a number (R17.11).
     self.assertIn(
         '#[repr(transparent)]\n'
         '#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n'
-        'pub struct CobaltDemoExpParamEnum(pub u32);\n'
+        'pub struct CobaltDemoExpParamEnum(pub(crate) u32);\n'
         '\n'
         'impl CobaltDemoExpParamEnum {\n'
         'pub const E: Self = Self(0);\n'
         'pub const SELF: Self = Self(1);\n'
+        '\n'
+        '// The number of the value, as it is on the wire.\n'
+        '#[inline]\n'
+        'pub const fn raw(self) -> u32 {\n'
+        'self.0\n'
+        '}\n'
         '}\n', rs['demo.rs'])
+    for text in rs.values():
+      self.assertNotIn('(pub u32)', text)
     self.assertIn('pub e: CobaltOtherFieldEnum,\n', rs['other.rs'])
     # The glue passes the number through in both directions, and checks
     # nothing.
@@ -577,7 +587,7 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     self.assertIn('runtime_glue::new_cobalt_runtime_msg_cb(f)', rt_rs)
     self.assertNotIn('use crate::runtime_glue;', rt_glue)
     self.assertNotIn('runtime_glue::CALLBACKS_', rt_glue)
-    self.assertIn('pub struct CobaltRuntimeStatus(pub u32);', rt_rs)
+    self.assertIn('pub struct CobaltRuntimeStatus(pub(crate) u32);', rt_rs)
     self.assertNotIn('from_raw', rt_glue)
     # An indirect struct has nothing in the glue: in a payload it is the
     # struct of the API, as the host wrote it (R17.40).
@@ -713,11 +723,17 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     player_glue = rs['player_glue.rs']
 
     self.assertIn(
-        'pub struct CobaltPlayerVideoCodec(pub u32);\n'
+        'pub struct CobaltPlayerVideoCodec(pub(crate) u32);\n'
         '\n'
         'impl CobaltPlayerVideoCodec {\n'
         'pub const H264: Self = Self(0);\n'
         'pub const VP9: Self = Self(1);\n'
+        '\n'
+        '// The number of the value, as it is on the wire.\n'
+        '#[inline]\n'
+        'pub const fn raw(self) -> u32 {\n'
+        'self.0\n'
+        '}\n'
         '}', player_rs)
     self.assertIn(
         '// typedef void ErrorCallback(uint32_t code);\n'
