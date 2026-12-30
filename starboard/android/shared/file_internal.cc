@@ -145,7 +145,11 @@ AAsset* OpenAndroidAsset(const char* path) {
   if (!IsAndroidAssetPath(path) || g_asset_manager == NULL) {
     return NULL;
   }
-  const char* asset_path = path + strlen(g_app_assets_dir) + 1;
+  size_t prefix_len = strlen(g_app_assets_dir);
+  if (path[prefix_len] != '/' || path[prefix_len + 1] == '\0') {
+    return nullptr;
+  }
+  const char* asset_path = path + prefix_len + 1;
   return AAssetManager_open(g_asset_manager, asset_path, AASSET_MODE_RANDOM);
 }
 
