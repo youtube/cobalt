@@ -177,7 +177,7 @@ ScriptPromise<IDLUndefined> OnScreenKeyboard::updateSuggestions(
 
 bool OnScreenKeyboard::shown() {
   EnsureReceiverIsBound();
-  bool result;
+  bool result = false;
   on_screen_keyboard_remote_->IsShown(&result);
   return result;
 }
@@ -185,8 +185,11 @@ bool OnScreenKeyboard::shown() {
 bool OnScreenKeyboard::suggestionsSupported() {
   if (!suggestions_supported_.has_value()) {
     EnsureReceiverIsBound();
-    bool supported;
-    on_screen_keyboard_remote_->SupportsSuggestions(&supported);
+    bool supported = false;
+    // The call fails if the browser dropped the request for the interface.
+    if (!on_screen_keyboard_remote_->SupportsSuggestions(&supported)) {
+      return false;
+    }
     suggestions_supported_ = supported;
   }
   return *suggestions_supported_;

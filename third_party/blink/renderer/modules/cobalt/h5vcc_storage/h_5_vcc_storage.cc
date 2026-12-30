@@ -79,7 +79,7 @@ H5vccStorageVerifyTestResponse* H5vccStorage::verifyTest(
   EnsureReceiverIsBound();
   std::optional<uint32_t> bytes_read;
   String error;
-  bool verified;
+  bool verified = false;
   remote_h5vcc_storage_->VerifyTest(test_size, test_string, &bytes_read, &error,
                                     &verified);
   if (bytes_read) {
