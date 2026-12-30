@@ -24,11 +24,12 @@ use crate::player::{
     CobaltPlayerAudioSample, CobaltPlayerDecoderState, CobaltPlayerDecoderStatusCallback,
     CobaltPlayerError, CobaltPlayerErrorCallback, CobaltPlayerExperimentalFeature,
     CobaltPlayerInfo, CobaltPlayerOutputMode, CobaltPlayerState, CobaltPlayerStatusCallback,
-    CobaltPlayerVideoSample,
+    CobaltPlayerVideoSample, CobaltPlayerWriteResult,
 };
 use crate::player_raw;
-use crate::runtime::CobaltRuntimeHandle;
+use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 use crate::runtime_glue;
+use crate::wire::Str;
 
 // ---- Callback types ----
 
@@ -72,13 +73,15 @@ pub(crate) fn new_cobalt_player_error_callback(
         struct Header_<'a> {
             player: CobaltRuntimeHandle,
             error: CobaltPlayerError,
-            message: &'a str,
+            message: Str<'a>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 16 && align_of::<Header_<'_>>() == 4);
-        let payload_ = Payload::take(payload_size);
+        // SAFETY: no other payload is alive. A call from the host takes its
+        // payload once, and such calls do not nest (R7.15).
+        let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.player, header_.error, header_.message)
+        f_(header_.player, header_.error, header_.message.as_str())
     };
     CobaltPlayerErrorCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
@@ -99,7 +102,8 @@ impl Drop for CobaltPlayerErrorCallback {
 //                             ARRAY(ExperimentalFeature) experimental_features,
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
-//                             ErrorCallback error_callback);
+//                             ErrorCallback error_callback,
+//                             ErrorMessage* error_message);
 #[inline]
 pub(crate) fn cobalt_player_create(
     buffer_store: CobaltRuntimeHandle,
@@ -112,8 +116,9 @@ pub(crate) fn cobalt_player_create(
     decoder_status_callback: &CobaltPlayerDecoderStatusCallback,
     status_callback: &CobaltPlayerStatusCallback,
     error_callback: &CobaltPlayerErrorCallback,
+    error_message: &mut CobaltRuntimeErrorMessage,
 ) -> CobaltRuntimeHandle {
-    // SAFETY: the addresses are valid for the call (R12.4, R12.5).
+    // SAFETY: the addresses are valid for the call (R12.4, R12.5, R12.6).
     unsafe {
         player_raw::cobalt_player_create(
             buffer_store,
@@ -127,6 +132,7 @@ pub(crate) fn cobalt_player_create(
             decoder_status_callback.id,
             status_callback.id,
             error_callback.id,
+            error_message as *mut CobaltRuntimeErrorMessage as u32,
         )
     }
 }
@@ -197,48 +203,63 @@ pub(crate) fn cobalt_player_update_video_stream_info(
     }
 }
 
-// MODULE_IMPORT void write_audio_samples(Handle player,
-//                                        ARRAY(AudioSample) samples);
+// MODULE_IMPORT WriteResult write_audio_samples(Handle player,
+//                                               ARRAY(AudioSample) samples);
 #[inline]
 pub(crate) fn cobalt_player_write_audio_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerAudioSample<'_>],
-) {
+) -> CobaltPlayerWriteResult {
     // SAFETY: the addresses are valid for the call (R12.4, R12.5).
-    unsafe {
+    let result_ = unsafe {
         player_raw::cobalt_player_write_audio_samples(
             player,
             samples.as_ptr() as u32,
             samples.len() as u32,
         )
-    }
+    };
+    CobaltPlayerWriteResult(result_)
 }
 
-// MODULE_IMPORT void write_video_samples(Handle player,
-//                                        ARRAY(VideoSample) samples);
+// MODULE_IMPORT WriteResult write_video_samples(Handle player,
+//                                               ARRAY(VideoSample) samples);
 #[inline]
 pub(crate) fn cobalt_player_write_video_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerVideoSample<'_>],
-) {
+) -> CobaltPlayerWriteResult {
     // SAFETY: the addresses are valid for the call (R12.4, R12.5).
-    unsafe {
+    let result_ = unsafe {
         player_raw::cobalt_player_write_video_samples(
             player,
             samples.as_ptr() as u32,
             samples.len() as u32,
         )
-    }
+    };
+    CobaltPlayerWriteResult(result_)
 }
 
-// MODULE_IMPORT void write_end_of_stream(Handle player,
-//                                        media::Type media_type);
+// MODULE_IMPORT WriteResult write_end_of_stream(Handle player,
+//                                               media::Type media_type);
 #[inline]
 pub(crate) fn cobalt_player_write_end_of_stream(
     player: CobaltRuntimeHandle,
     media_type: CobaltMediaType,
-) {
-    unsafe { player_raw::cobalt_player_write_end_of_stream(player, media_type.0) }
+) -> CobaltPlayerWriteResult {
+    let result_ = unsafe { player_raw::cobalt_player_write_end_of_stream(player, media_type.0) };
+    CobaltPlayerWriteResult(result_)
+}
+
+// MODULE_IMPORT uint32_t get_maximum_number_of_samples_per_write(
+//     Handle player, media::Type media_type);
+#[inline]
+pub(crate) fn cobalt_player_get_maximum_number_of_samples_per_write(
+    player: CobaltRuntimeHandle,
+    media_type: CobaltMediaType,
+) -> u32 {
+    unsafe {
+        player_raw::cobalt_player_get_maximum_number_of_samples_per_write(player, media_type.0)
+    }
 }
 
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,

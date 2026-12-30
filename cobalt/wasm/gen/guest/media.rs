@@ -21,6 +21,7 @@
 // starboard/media.h.
 
 use crate::media_glue;
+use crate::wire::{Slice, Str};
 
 // Sentinel for an unknown video resolution dimension.
 pub const COBALT_MEDIA_VIDEO_RESOLUTION_DIMENSION_INVALID: i32 = 0;
@@ -31,17 +32,23 @@ pub const COBALT_MEDIA_BITS_PER_PIXEL_INVALID: i32 = 0;
 // Media elementary stream types.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaType(pub u32);
+pub struct CobaltMediaType(pub(crate) u32);
 
 impl CobaltMediaType {
     pub const AUDIO: Self = Self(0);
     pub const VIDEO: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Supported video codecs.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaVideoCodec(pub u32);
+pub struct CobaltMediaVideoCodec(pub(crate) u32);
 
 impl CobaltMediaVideoCodec {
     pub const NONE: Self = Self(0);
@@ -54,12 +61,18 @@ impl CobaltMediaVideoCodec {
     pub const VP8: Self = Self(7);
     pub const VP9: Self = Self(8);
     pub const AV2: Self = Self(9);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Supported audio codecs.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaAudioCodec(pub u32);
+pub struct CobaltMediaAudioCodec(pub(crate) u32);
 
 impl CobaltMediaAudioCodec {
     pub const NONE: Self = Self(0);
@@ -72,12 +85,18 @@ impl CobaltMediaAudioCodec {
     pub const FLAC: Self = Self(7);
     pub const PCM: Self = Self(8);
     pub const IAMF: Self = Self(9);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Possible audio connector types.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaAudioConnector(pub u32);
+pub struct CobaltMediaAudioConnector(pub(crate) u32);
 
 impl CobaltMediaAudioConnector {
     pub const UNKNOWN: Self = Self(0);
@@ -93,12 +112,18 @@ impl CobaltMediaAudioConnector {
     pub const REMOTE_OTHER: Self = Self(7);
     pub const SPDIF: Self = Self(8);
     pub const USB: Self = Self(9);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Possible audio coding types.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaAudioCodingType(pub u32);
+pub struct CobaltMediaAudioCodingType(pub(crate) u32);
 
 impl CobaltMediaAudioCodingType {
     pub const NONE: Self = Self(0);
@@ -112,28 +137,46 @@ impl CobaltMediaAudioCodingType {
     pub const MPEG2: Self = Self(8);
     pub const MPEG3: Self = Self(9);
     pub const PCM: Self = Self(10);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Possible audio sample types.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaAudioSampleType(pub u32);
+pub struct CobaltMediaAudioSampleType(pub(crate) u32);
 
 impl CobaltMediaAudioSampleType {
     pub const INT16_DEPRECATED: Self = Self(0);
     pub const FLOAT32: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Possible audio frame storage layouts.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaAudioFrameStorageType(pub u32);
+pub struct CobaltMediaAudioFrameStorageType(pub(crate) u32);
 
 impl CobaltMediaAudioFrameStorageType {
     // All channels interleaved in one buffer: "L0 R0 L1 R1 ...".
     pub const INTERLEAVED: Self = Self(0);
     // Each channel in its own buffer: "L0 L1 ..." and "R0 R1 ...".
     pub const PLANAR: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // SMPTE 2086 mastering display color volume. Chromaticities are CIE 1931 in
@@ -157,7 +200,7 @@ pub struct CobaltMediaMasteringMetadata {
 // Chrome-specific.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaPrimaryId(pub u32);
+pub struct CobaltMediaPrimaryId(pub(crate) u32);
 
 impl CobaltMediaPrimaryId {
     pub const RESERVED0: Self = Self(0);
@@ -176,13 +219,19 @@ impl CobaltMediaPrimaryId {
     pub const UNKNOWN: Self = Self(1000);
     pub const XYZ_D50: Self = Self(1001);
     pub const CUSTOM: Self = Self(1002);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Values 0..255 follow H.264 Table E-4 (Transfer Characteristics); 1000+ are
 // Chrome-specific.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaTransferId(pub u32);
+pub struct CobaltMediaTransferId(pub(crate) u32);
 
 impl CobaltMediaTransferId {
     pub const RESERVED0: Self = Self(0);
@@ -210,12 +259,18 @@ impl CobaltMediaTransferId {
     // Decodes SMPTE 2084 into [0, 1] for non-HDR displays.
     pub const SMPTE_ST2084_NON_HDR: Self = Self(1002);
     pub const CUSTOM: Self = Self(1003);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Values 0..255 follow H.264 Table E-5 (Matrix Coefficients).
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaMatrixId(pub u32);
+pub struct CobaltMediaMatrixId(pub(crate) u32);
 
 impl CobaltMediaMatrixId {
     pub const RGB: Self = Self(0);
@@ -231,12 +286,18 @@ impl CobaltMediaMatrixId {
     pub const BT2020_CONSTANT_LUMINANCE: Self = Self(10);
     pub const YDZDX: Self = Self(11);
     pub const INVALID: Self = Self(255);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // WebM color value range.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltMediaRangeId(pub u32);
+pub struct CobaltMediaRangeId(pub(crate) u32);
 
 impl CobaltMediaRangeId {
     // Unspecified or unknown.
@@ -247,6 +308,12 @@ impl CobaltMediaRangeId {
     pub const FULL: Self = Self(2);
     // Derived from transfer and matrix IDs.
     pub const DERIVED: Self = Self(3);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // Color space and HDR metadata (HDR10, WebM/VP9 HDR).
@@ -286,11 +353,11 @@ pub struct CobaltMediaColorMetadata {
 pub struct CobaltMediaVideoStreamInfo<'a> {
     pub codec: CobaltMediaVideoCodec,
     // Stream MIME type, or empty if unknown or `codec` is NONE.
-    pub mime: &'a str,
+    pub mime: Str<'a>,
     // Upper bound on stream parameters in can_play_mime_and_key_system() syntax
     // (e.g., "width=1920; height=1080; framerate=15;") to let the platform pick
     // a lighter pipeline. Empty if unknown.
-    pub max_video_capabilities: &'a str,
+    pub max_video_capabilities: Str<'a>,
     // Frame dimensions in pixels; only changes on key frames.
     pub frame_width: i32,
     pub frame_height: i32,
@@ -318,14 +385,14 @@ pub struct CobaltMediaAudioConfiguration {
 pub struct CobaltMediaAudioStreamInfo<'a> {
     pub codec: CobaltMediaAudioCodec,
     // Stream MIME type, or empty if unknown or `codec` is NONE.
-    pub mime: &'a str,
+    pub mime: Str<'a>,
     // Channel count (1 = mono, 2 = stereo).
     pub number_of_channels: u32,
     pub samples_per_second: u32,
     // Bit depth (e.g., 8 or 16).
     pub bits_per_sample: u32,
     // ISO/IEC 14496-3 section 1.6.2.1 AudioSpecificConfig.
-    pub audio_specific_config: &'a [u8],
+    pub audio_specific_config: Slice<'a, u8>,
 }
 
 // Imports: app code calls these.

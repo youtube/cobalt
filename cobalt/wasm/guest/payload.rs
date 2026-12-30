@@ -19,7 +19,6 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 
 use crate::runtime_raw;
-use crate::wire::Pair;
 
 // Allocates an 8-byte-aligned uninitialized block of at least `size` bytes.
 // Uninitialized memory is safe because the guest only reads bytes written by
@@ -77,7 +76,10 @@ impl Buffer {
     // Replaces the buffer with an exponentially grown block holding at least
     // `size` bytes (<= `max_capacity()`). Frees the old block first so the
     // allocator can reuse it; the caller notifies the host via `take`.
-    fn grow(&self, size: usize) {
+    //
+    // # Safety
+    // No `Payload` in the buffer may be alive.
+    unsafe fn grow(&self, size: usize) {
         debug_assert!(size > self.capacity() && size <= self.max_capacity());
         if !self.base().is_null() {
             // SAFETY: `base` was allocated with `new_block(capacity)`.
@@ -92,16 +94,19 @@ impl Buffer {
     }
 }
 
-// `&str` must match `Pair` layout (address + byte length) used in payloads.
-const _: () =
-    assert!(size_of::<&str>() == size_of::<Pair>() && align_of::<&str>() == align_of::<Pair>());
+// Out of line, so that every header type shares one copy of the panic.
+#[cold]
+#[inline(never)]
+fn panic_short_payload() -> ! {
+    panic!("a payload is smaller than its header");
+}
 
 /// Host-to-guest call payload in guest linear memory, valid until the export or
 /// callback returns.
 ///
-/// The host writes strings and slices using the same `(address, count)` layout
-/// as `&str` and `&[T]`, so payload headers and nested structs are read
-/// directly as Rust types with zero copying.
+/// The host writes strings and slices as `(address, count)` pairs, the layout
+/// of `Str` and `Slice` (`wire.rs`), so payload headers and nested structs are
+/// read directly as Rust types with zero copying.
 pub struct Payload {
     // 8-byte-aligned start of the payload.
     base: *mut u8,
@@ -119,26 +124,33 @@ impl Payload {
     /// (growing the buffer or allocating a one-off block) and panics on
     /// failure.
     ///
-    /// Called once per host-to-guest entry; buffered payloads remain valid
-    /// until the next host-to-guest call.
+    /// # Safety
+    /// No other `Payload` may be alive. The glue of a host-to-guest call takes
+    /// the payload once and drops it before the call returns, and host-to-guest
+    /// calls do not nest.
     #[inline]
-    pub fn take(size: u32) -> Payload {
+    pub unsafe fn take(size: u32) -> Payload {
         let size = size as usize;
         if size > BUFFER.capacity() {
-            return Self::take_slow(size);
+            // SAFETY: Guaranteed by caller.
+            return unsafe { Self::take_slow(size) };
         }
         Payload { base: BUFFER.base(), size, own_block: false }
     }
 
     // Slow path when the payload does not fit in the current buffer.
-    fn take_slow(size: usize) -> Payload {
+    //
+    // # Safety
+    // As `take()`.
+    unsafe fn take_slow(size: usize) -> Payload {
         // Pass capacity 0 for oversized payloads so the host keeps its existing
         // buffer; otherwise grow the shared buffer and register the new one.
         let own_block = size > BUFFER.max_capacity();
         let (base, capacity) = if own_block {
             (new_block(size), 0)
         } else {
-            BUFFER.grow(size);
+            // SAFETY: Guaranteed by caller.
+            unsafe { BUFFER.grow(size) };
             (BUFFER.base(), BUFFER.capacity())
         };
         // SAFETY: `base` is 8-byte aligned and valid for `size` (and
@@ -152,15 +164,21 @@ impl Payload {
 
     /// Returns a reference to the payload header `H` at offset 0.
     ///
+    /// # Panics
+    /// Panics if the payload is smaller than `H`.
+    ///
     /// # Safety
     /// `H` must match the header layout written by the host for this call. Any
     /// borrowed lifetimes in `H` are unbound, so the caller must ensure nothing
     /// retains references from `H` beyond this `Payload`'s lifetime.
     #[inline]
     pub unsafe fn header<H>(&self) -> &H {
-        const { assert!(align_of::<H>() <= 8) };
-        debug_assert!(size_of::<H>() <= self.size);
-        // SAFETY: Guaranteed by caller.
+        const { assert!(align_of::<H>() <= 8 && size_of::<H>() > 0) };
+        if size_of::<H>() > self.size {
+            panic_short_payload();
+        }
+        // SAFETY: Guaranteed by caller. `base` is not null: `size` is not 0
+        // here, and a payload that is not empty is in an allocated block.
         unsafe { &*(self.base as *const H) }
     }
 }

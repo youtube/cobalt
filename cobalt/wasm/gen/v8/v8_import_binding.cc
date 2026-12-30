@@ -341,7 +341,8 @@ uint32_t cobalt_media_get_video_buffer_budget(v8::Local<v8::Object> receiver_,
       *env_, codec, resolution_width, resolution_height, bits_per_pixel);
 }
 
-// cobalt_player.create: [i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32] -> [i32]
+// cobalt_player.create: [i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32] ->
+// [i32]
 uint32_t cobalt_player_create(v8::Local<v8::Object> receiver_,
                               uint32_t buffer_store,
                               uint32_t drm_system,
@@ -353,7 +354,8 @@ uint32_t cobalt_player_create(v8::Local<v8::Object> receiver_,
                               uint32_t experimental_features_count,
                               uint32_t decoder_status_callback,
                               uint32_t status_callback,
-                              uint32_t error_callback) {
+                              uint32_t error_callback,
+                              uint32_t error_message) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
@@ -362,7 +364,7 @@ uint32_t cobalt_player_create(v8::Local<v8::Object> receiver_,
       *env_, buffer_store, drm_system, video_surface_id, audio_stream_info,
       video_stream_info, output_mode, experimental_features,
       experimental_features_count, decoder_status_callback, status_callback,
-      error_callback);
+      error_callback, error_message);
 }
 
 // cobalt_player.get_preferred_output_mode: [i32 i32 i32 i32] -> [i32]
@@ -422,39 +424,54 @@ void cobalt_player_update_video_stream_info(v8::Local<v8::Object> receiver_,
   raw::cobalt_player_update_video_stream_info(*env_, player, stream_info);
 }
 
-// cobalt_player.write_audio_samples: [i32 i32 i32] -> []
-void cobalt_player_write_audio_samples(v8::Local<v8::Object> receiver_,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count) {
+// cobalt_player.write_audio_samples: [i32 i32 i32] -> [i32]
+uint32_t cobalt_player_write_audio_samples(v8::Local<v8::Object> receiver_,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
-    return;
+    return 0;
   }
-  raw::cobalt_player_write_audio_samples(*env_, player, samples, samples_count);
+  return raw::cobalt_player_write_audio_samples(*env_, player, samples,
+                                                samples_count);
 }
 
-// cobalt_player.write_video_samples: [i32 i32 i32] -> []
-void cobalt_player_write_video_samples(v8::Local<v8::Object> receiver_,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count) {
+// cobalt_player.write_video_samples: [i32 i32 i32] -> [i32]
+uint32_t cobalt_player_write_video_samples(v8::Local<v8::Object> receiver_,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
-    return;
+    return 0;
   }
-  raw::cobalt_player_write_video_samples(*env_, player, samples, samples_count);
+  return raw::cobalt_player_write_video_samples(*env_, player, samples,
+                                                samples_count);
 }
 
-// cobalt_player.write_end_of_stream: [i32 i32] -> []
-void cobalt_player_write_end_of_stream(v8::Local<v8::Object> receiver_,
-                                       uint32_t player,
-                                       uint32_t media_type) {
+// cobalt_player.write_end_of_stream: [i32 i32] -> [i32]
+uint32_t cobalt_player_write_end_of_stream(v8::Local<v8::Object> receiver_,
+                                           uint32_t player,
+                                           uint32_t media_type) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
-    return;
+    return 0;
   }
-  raw::cobalt_player_write_end_of_stream(*env_, player, media_type);
+  return raw::cobalt_player_write_end_of_stream(*env_, player, media_type);
+}
+
+// cobalt_player.get_maximum_number_of_samples_per_write: [i32 i32] -> [i32]
+uint32_t cobalt_player_get_maximum_number_of_samples_per_write(
+    v8::Local<v8::Object> receiver_,
+    uint32_t player,
+    uint32_t media_type) {
+  WasmEnv* env_ = WasmEnv::ForImport();
+  if (!env_) {
+    return 0;
+  }
+  return raw::cobalt_player_get_maximum_number_of_samples_per_write(
+      *env_, player, media_type);
 }
 
 // cobalt_player.set_bounds: [i32 i32 i32 i32 i32 i32] -> []
@@ -1034,7 +1051,8 @@ void cobalt_media_get_video_buffer_budget(
                        bits_per_pixel));
 }
 
-// cobalt_player.create: [i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32] -> [i32]
+// cobalt_player.create: [i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32] ->
+// [i32]
 void cobalt_player_create(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
   uint32_t buffer_store;
@@ -1048,6 +1066,7 @@ void cobalt_player_create(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   uint32_t decoder_status_callback;
   uint32_t status_callback;
   uint32_t error_callback;
+  uint32_t error_message;
   if (!ArgFromV8(context_, info_[0], &buffer_store) ||
       !ArgFromV8(context_, info_[1], &drm_system) ||
       !ArgFromV8(context_, info_[2], &video_surface_id) ||
@@ -1058,7 +1077,8 @@ void cobalt_player_create(const v8::FunctionCallbackInfo<v8::Value>& info_) {
       !ArgFromV8(context_, info_[7], &experimental_features_count) ||
       !ArgFromV8(context_, info_[8], &decoder_status_callback) ||
       !ArgFromV8(context_, info_[9], &status_callback) ||
-      !ArgFromV8(context_, info_[10], &error_callback)) {
+      !ArgFromV8(context_, info_[10], &error_callback) ||
+      !ArgFromV8(context_, info_[11], &error_message)) {
     return;  // The conversion has thrown.
   }
   // After the conversions: they can run a script, which can shut the
@@ -1068,12 +1088,12 @@ void cobalt_player_create(const v8::FunctionCallbackInfo<v8::Value>& info_) {
     SetResult(info_, uint32_t{0});
     return;
   }
-  SetResult(info_,
-            raw::cobalt_player_create(
-                *env_, buffer_store, drm_system, video_surface_id,
-                audio_stream_info, video_stream_info, output_mode,
-                experimental_features, experimental_features_count,
-                decoder_status_callback, status_callback, error_callback));
+  SetResult(info_, raw::cobalt_player_create(
+                       *env_, buffer_store, drm_system, video_surface_id,
+                       audio_stream_info, video_stream_info, output_mode,
+                       experimental_features, experimental_features_count,
+                       decoder_status_callback, status_callback, error_callback,
+                       error_message));
 }
 
 // cobalt_player.get_preferred_output_mode: [i32 i32 i32 i32] -> [i32]
@@ -1174,7 +1194,7 @@ void cobalt_player_update_video_stream_info(
   raw::cobalt_player_update_video_stream_info(*env_, player, stream_info);
 }
 
-// cobalt_player.write_audio_samples: [i32 i32 i32] -> []
+// cobalt_player.write_audio_samples: [i32 i32 i32] -> [i32]
 void cobalt_player_write_audio_samples(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
@@ -1190,12 +1210,14 @@ void cobalt_player_write_audio_samples(
   // instance down.
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
+    SetResult(info_, uint32_t{0});
     return;
   }
-  raw::cobalt_player_write_audio_samples(*env_, player, samples, samples_count);
+  SetResult(info_, raw::cobalt_player_write_audio_samples(
+                       *env_, player, samples, samples_count));
 }
 
-// cobalt_player.write_video_samples: [i32 i32 i32] -> []
+// cobalt_player.write_video_samples: [i32 i32 i32] -> [i32]
 void cobalt_player_write_video_samples(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
@@ -1211,12 +1233,14 @@ void cobalt_player_write_video_samples(
   // instance down.
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
+    SetResult(info_, uint32_t{0});
     return;
   }
-  raw::cobalt_player_write_video_samples(*env_, player, samples, samples_count);
+  SetResult(info_, raw::cobalt_player_write_video_samples(
+                       *env_, player, samples, samples_count));
 }
 
-// cobalt_player.write_end_of_stream: [i32 i32] -> []
+// cobalt_player.write_end_of_stream: [i32 i32] -> [i32]
 void cobalt_player_write_end_of_stream(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
@@ -1230,9 +1254,32 @@ void cobalt_player_write_end_of_stream(
   // instance down.
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
+    SetResult(info_, uint32_t{0});
     return;
   }
-  raw::cobalt_player_write_end_of_stream(*env_, player, media_type);
+  SetResult(info_,
+            raw::cobalt_player_write_end_of_stream(*env_, player, media_type));
+}
+
+// cobalt_player.get_maximum_number_of_samples_per_write: [i32 i32] -> [i32]
+void cobalt_player_get_maximum_number_of_samples_per_write(
+    const v8::FunctionCallbackInfo<v8::Value>& info_) {
+  v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
+  uint32_t player;
+  uint32_t media_type;
+  if (!ArgFromV8(context_, info_[0], &player) ||
+      !ArgFromV8(context_, info_[1], &media_type)) {
+    return;  // The conversion has thrown.
+  }
+  // After the conversions: they can run a script, which can shut the
+  // instance down.
+  WasmEnv* env_ = WasmEnv::ForImport();
+  if (!env_) {
+    SetResult(info_, uint32_t{0});
+    return;
+  }
+  SetResult(info_, raw::cobalt_player_get_maximum_number_of_samples_per_write(
+                       *env_, player, media_type));
 }
 
 // cobalt_player.set_bounds: [i32 i32 i32 i32 i32 i32] -> []
@@ -1505,6 +1552,11 @@ base::span<const V8Import> GetV8Imports() {
       {"cobalt_player", "write_end_of_stream",
        &slow::cobalt_player_write_end_of_stream,
        v8::CFunction::Make(&fast::cobalt_player_write_end_of_stream, kBigInt)},
+      {"cobalt_player", "get_maximum_number_of_samples_per_write",
+       &slow::cobalt_player_get_maximum_number_of_samples_per_write,
+       v8::CFunction::Make(
+           &fast::cobalt_player_get_maximum_number_of_samples_per_write,
+           kBigInt)},
       {"cobalt_player", "set_bounds", &slow::cobalt_player_set_bounds,
        v8::CFunction::Make(&fast::cobalt_player_set_bounds, kBigInt)},
       {"cobalt_player", "set_playback_rate",

@@ -20,6 +20,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
 #include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 namespace blink {
 
@@ -33,6 +34,14 @@ class MODULES_EXPORT CobaltWebAssembly final : public ScriptWrappable {
  public:
   // Returns `{major, minor}` from the Cobalt Wasm runtime ABI version.
   static ScriptObject abiVersion(ScriptState* script_state);
+
+  // Returns the promise that a fault of this thread's instance resolves, with
+  // the message of the fault.
+  static ScriptPromise<IDLString> fault(ScriptState* script_state);
+
+  // Returns the message of the fault that ended this thread's instance, or a
+  // null string if there is none.
+  static String faultMessage(ScriptState* script_state);
 
   static ScriptPromise<IDLAny> instantiate(ScriptState* script_state,
                                            const ScriptValue& source,

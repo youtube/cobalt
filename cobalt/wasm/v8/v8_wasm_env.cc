@@ -15,16 +15,19 @@
 #include "cobalt/wasm/v8/v8_wasm_env.h"
 
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "base/strings/strcat.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-exception.h"
 #include "v8/include/v8-microtask-queue.h"
 #include "v8/include/v8-object.h"
 #include "v8/include/v8-primitive.h"
+#include "v8/include/v8-promise.h"
 #include "v8/include/v8-template.h"
 #include "v8/include/v8-value.h"
 #include "v8/include/v8-wasm.h"
@@ -57,12 +60,13 @@ std::string ExceptionText(v8::Isolate* isolate, const v8::TryCatch& try_catch) {
 // static
 std::unique_ptr<V8WasmEnv> V8WasmEnv::Create(
     v8::Local<v8::Context> context,
-    scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+    v8::Local<v8::Promise::Resolver> fault_resolver) {
   if (thread_has_env) {
     return nullptr;
   }
   return std::unique_ptr<V8WasmEnv>(
-      new V8WasmEnv(context, std::move(task_runner)));
+      new V8WasmEnv(context, std::move(task_runner), fault_resolver));
 }
 
 bool V8WasmEnv::AddImports(v8::Local<v8::Object> import_object) {
@@ -124,10 +128,12 @@ bool V8WasmEnv::Attach(v8::Local<v8::Object> instance, std::string* error) {
 }
 
 V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
-                     scoped_refptr<base::SingleThreadTaskRunner> task_runner)
+                     scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                     v8::Local<v8::Promise::Resolver> fault_resolver)
     : WasmEnv(std::move(task_runner)),
       isolate_(v8::Isolate::GetCurrent()),
-      context_(isolate_, context) {
+      context_(isolate_, context),
+      fault_resolver_(isolate_, fault_resolver) {
   DCHECK(!thread_has_env);
   thread_has_env = true;
 }
@@ -198,6 +204,26 @@ WasmEnv::GuestMemory V8WasmEnv::GetGuestMemory() {
           .is_fixed = false};
 }
 
+void V8WasmEnv::OnFault() {
+  v8::HandleScope handle_scope(isolate_);
+  v8::Local<v8::Context> context = context_.Get(isolate_);
+  v8::Context::Scope context_scope(context);
+  const std::string& text = fault_message();
+  v8::Local<v8::String> message;
+  if (!v8::String::NewFromUtf8(isolate_, text.data(),
+                               v8::NewStringType::kNormal,
+                               static_cast<int>(text.size()))
+           .ToLocal(&message)) {
+    return;
+  }
+  // Resolving runs no script. V8 asks for a microtasks scope around a call that
+  // can queue microtasks: this one runs none, so the reactions of the promise
+  // run at the microtask checkpoint that follows this task.
+  v8::MicrotasksScope no_microtasks(context,
+                                    v8::MicrotasksScope::kDoNotRunMicrotasks);
+  std::ignore = fault_resolver_.Get(isolate_)->Resolve(context, message);
+}
+
 V8WasmEnv::ExportCall::ExportCall(WasmEnv& env, V8Export index)
     : env_(env.GetWeakPtr()),
       isolate_(static_cast<V8WasmEnv&>(env).isolate_),
@@ -223,10 +249,12 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
       function_->Call(isolate_, context_, v8::Undefined(isolate_),
                       static_cast<int>(args.size()), args.data());
   if (try_catch.HasCaught()) {
-    if (env_) {
-      V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-      env.trap_message_ = ExceptionText(isolate_, try_catch);
-      env.Fault();
+    // V8 stopping this thread, for example because the worker is being
+    // terminated, is not a guest bug: the env is destroyed with the worker.
+    if (env_ && !try_catch.HasTerminated()) {
+      // A trap of the guest, or an argument that V8 could not convert.
+      env_->Fault(base::StrCat({"a call to the guest ended with an exception: ",
+                                ExceptionText(isolate_, try_catch)}));
     }
     return {};
   }
@@ -234,10 +262,8 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
 }
 
 void V8WasmEnv::ExportCall::WrongResult() {
-  V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-  env.trap_message_ =
-      "an export returned a value of another type than the IDL files give it";
-  env.Fault();
+  env_->Fault(
+      "an export returned a value of another type than the IDL files give it");
 }
 
 void V8WasmEnv::ExportCall::Run(base::span<v8::Local<v8::Value>> args) {

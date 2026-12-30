@@ -21,17 +21,13 @@
 use core::mem::offset_of;
 
 use crate::buffer_store::CobaltBufferStoreBuffer;
-use crate::wire::assert_slice_layout;
 
-// Layouts of the structs: the size, the alignment, where each field is, and
-// that an array of the struct is passed as an address and a count
-// (`wire.rs`).
+// Layouts of the structs: the size, the alignment, and where each field is.
 const _: () = {
     assert!(
         size_of::<CobaltBufferStoreBuffer>() == 8 && align_of::<CobaltBufferStoreBuffer>() == 4
     );
     assert!(offset_of!(CobaltBufferStoreBuffer, data) == 0);
-    assert_slice_layout::<CobaltBufferStoreBuffer>(&[]);
 };
 
 // Imports: the Wasm imports of the guest module.

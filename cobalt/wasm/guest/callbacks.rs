@@ -31,9 +31,9 @@ type Function<A, R> = Box<dyn FnMut(A) -> R>;
 // One 8-byte slot in the callback table.
 #[derive(Clone, Copy)]
 struct Slot {
-    // Packs the signature tag (high 16 bits; 0 if free) and generation (low 16
-    // bits; 1..=65535, wrapping back to 1). Combining both lets lookup validate
-    // slot reuse and signature match in a single comparison.
+    // Packs the signature tag (high 16 bits; 0 if free or retired) and
+    // generation (low 16 bits; 1..=65535, or 0 if retired). Combining both lets
+    // lookup validate slot reuse and signature match in a single comparison.
     key: u32,
     // Raw `Box<Function<A, R>>` pointer for this slot's registry, or null if
     // free. Double-boxing keeps slots uniformly sized across all signatures.
@@ -45,33 +45,27 @@ const fn key(generation: u16, tag: u16) -> u32 {
     (tag as u32) << 16 | generation as u32
 }
 
-// Advances `generation`, wrapping from u16::MAX back to 1 (0 is reserved).
-fn next_generation(generation: u16) -> u16 {
-    if generation == u16::MAX {
-        1
-    } else {
-        generation + 1
-    }
-}
-
 struct Slots {
     slots: Vec<Slot>,
-    // Indices of free slots available for reuse.
+    // Indices of free slots available for reuse. A retired slot is not free.
     free: Vec<u16>,
 }
 
 struct Table {
     slots: UnsafeCell<Slots>,
     // Pointer to the currently executing callback, or null. Callbacks do not
-    // nest; if a callback unregisters itself while running, this is cleared so
-    // `run()` drops it once the call returns.
+    // nest: it is set for the whole call, so a nested `run()` panics.
     running: Cell<*mut ()>,
+    // True if the running callback unregistered itself: `run()` drops it once
+    // the call returns.
+    drop_running: Cell<bool>,
 }
 // SAFETY: Guest modules are single-threaded (no shared memory).
 unsafe impl Sync for Table {}
 static TABLE: Table = Table {
     slots: UnsafeCell::new(Slots { slots: Vec::new(), free: Vec::new() }),
     running: Cell::new(null_mut()),
+    drop_running: Cell::new(false),
 };
 
 impl Table {
@@ -115,7 +109,8 @@ impl Table {
     }
 
     // Unregisters `id` if it matches `tag`, freeing the slot and bumping its
-    // generation to invalidate stale IDs.
+    // generation to invalidate stale IDs. A slot that has used its last
+    // generation is retired instead of freed, so no ID is ever given twice.
     fn release(&self, id: u32, tag: u16) -> Option<*mut ()> {
         let table = self.slots();
         let index = (id & 0xFFFF) as u16;
@@ -125,11 +120,23 @@ impl Table {
             return None;
         }
         let function = slot.function;
-        slot.key = key(next_generation(generation), 0);
         slot.function = null_mut();
-        table.free.push(index);
+        if generation == u16::MAX {
+            slot.key = key(0, 0);
+        } else {
+            slot.key = key(generation + 1, 0);
+            table.free.push(index);
+        }
         Some(function)
     }
+}
+
+// Out of line, so that every signature of `run()` shares one copy of the
+// panic.
+#[cold]
+#[inline(never)]
+fn panic_nested_run() -> ! {
+    panic!("a callback runs inside another one");
 }
 
 /// Registry of active callbacks for a single signature.
@@ -154,8 +161,12 @@ impl<A, R: Default> Registry<A, R> {
         Registry { tag, types: PhantomData }
     }
 
-    /// Registers `callback` and returns a non-zero ID unique across all active
-    /// callbacks. An ID is not reused until its slot turns over 65,535 times.
+    /// Registers `callback` and returns a non-zero ID that no other callback
+    /// has or had: an ID is never reused.
+    ///
+    /// # Panics
+    /// Panics if no slot is left: each of the 65,536 slots is in use or
+    /// retired. A slot is retired after 65,535 callbacks.
     pub fn register(&self, callback: impl FnMut(A) -> R + 'static) -> u32 {
         self.register_function(Box::new(callback))
     }
@@ -173,8 +184,8 @@ impl<A, R: Default> Registry<A, R> {
     pub fn unregister(&self, id: u32) {
         let Some(function) = TABLE.release(id, self.tag) else { return };
         if TABLE.running.get() == function {
-            // Defer drop until `run()` finishes.
-            TABLE.running.set(null_mut());
+            // Defer drop until `run()` finishes. `running` stays set.
+            TABLE.drop_running.set(true);
             return;
         }
         // SAFETY: `tag` matched, so `function` was created by this registry's
@@ -186,12 +197,18 @@ impl<A, R: Default> Registry<A, R> {
 
     /// Invokes callback `id` with `args`, or returns `R::default()` if `id` is
     /// not registered in this registry.
+    ///
+    /// # Panics
+    /// Panics if `id` is registered and a callback is already running.
     #[inline]
     pub fn run(&self, id: u32, args: A) -> R {
         let Some(function) = TABLE.find(id, self.tag) else { return R::default() };
-        // Host-to-guest calls must not nest; in release builds, nested calls
-        // would corrupt `running` and could free an active callback.
-        debug_assert!(TABLE.running.get().is_null(), "a callback runs inside another one");
+        // Host-to-guest calls must not nest: a nested call would corrupt
+        // `running` and could free an active callback, so it panics in every
+        // build.
+        if !TABLE.running.get().is_null() {
+            panic_nested_run();
+        }
         TABLE.running.set(function);
         let function = function as *mut Function<A, R>;
         // SAFETY: `tag` matched, so `function` is a valid `Function<A, R>` from
@@ -199,7 +216,8 @@ impl<A, R: Default> Registry<A, R> {
         // `unregister()` defers dropping the running callback. No table borrow
         // is held, so the callback may freely register or unregister callbacks.
         let result = unsafe { (*function)(args) };
-        if TABLE.running.replace(null_mut()).is_null() {
+        TABLE.running.set(null_mut());
+        if TABLE.drop_running.replace(false) {
             // Unregistered while running; finish dropping it now.
             // SAFETY: Same ownership guarantee as `unregister()`.
             drop(unsafe { Box::from_raw(function) });

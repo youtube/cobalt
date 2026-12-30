@@ -28,6 +28,7 @@
 
 use crate::buffer_store_glue;
 use crate::runtime::CobaltRuntimeHandle;
+use crate::wire::Slice;
 
 // Identifier for a buffer within its store (not a Handle, and meaningless to
 // other stores). The ID of a removed buffer can be assigned again, as soon as
@@ -43,7 +44,7 @@ pub const COBALT_BUFFER_STORE_INVALID_BUFFER_ID: u32 = 0;
 pub struct CobaltBufferStoreBuffer<'a> {
     // Buffer bytes. Copied during add_buffers(), so the caller may free the
     // source memory once the call returns.
-    pub data: &'a [u8],
+    pub data: Slice<'a, u8>,
 }
 
 // Imports: app code calls these.

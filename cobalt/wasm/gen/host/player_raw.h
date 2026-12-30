@@ -39,7 +39,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
                               uint32_t experimental_features_count,
                               uint32_t decoder_status_callback,
                               uint32_t status_callback,
-                              uint32_t error_callback);
+                              uint32_t error_callback,
+                              uint32_t error_message);
 uint32_t cobalt_player_get_preferred_output_mode(WasmEnv& env,
                                                  uint32_t drm_system,
                                                  uint32_t audio_stream_info,
@@ -55,17 +56,21 @@ void cobalt_player_update_audio_stream_info(WasmEnv& env,
 void cobalt_player_update_video_stream_info(WasmEnv& env,
                                             uint32_t player,
                                             uint32_t stream_info);
-void cobalt_player_write_audio_samples(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count);
-void cobalt_player_write_video_samples(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count);
-void cobalt_player_write_end_of_stream(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t media_type);
+uint32_t cobalt_player_write_audio_samples(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count);
+uint32_t cobalt_player_write_video_samples(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count);
+uint32_t cobalt_player_write_end_of_stream(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t media_type);
+uint32_t cobalt_player_get_maximum_number_of_samples_per_write(
+    WasmEnv& env,
+    uint32_t player,
+    uint32_t media_type);
 void cobalt_player_set_bounds(WasmEnv& env,
                               uint32_t player,
                               uint32_t z_index,

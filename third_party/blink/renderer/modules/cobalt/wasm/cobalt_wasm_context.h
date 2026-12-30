@@ -20,8 +20,11 @@
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
 #include "third_party/blink/renderer/modules/modules_export.h"
+#include "third_party/blink/renderer/platform/bindings/trace_wrapper_v8_reference.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/supplementable.h"
+#include "v8/include/v8-local-handle.h"
+#include "v8/include/v8-promise.h"
 
 namespace cobalt::wasm {
 class V8WasmEnv;
@@ -56,6 +59,13 @@ class MODULES_EXPORT CobaltWasmContext final
 
   void DestroyEnv();
 
+  // The resolver of the promise that tells script about a fault. There is one
+  // for the life of the context, made when it is first asked for: script can
+  // have the promise before there is an instance, and after an instantiation
+  // that failed. The env of an instance resolves it. Empty if V8 threw.
+  v8::MaybeLocal<v8::Promise::Resolver> FaultResolver(
+      ScriptState* script_state);
+
   // ExecutionContextLifecycleObserver:
   void ContextDestroyed() override;
 
@@ -63,6 +73,7 @@ class MODULES_EXPORT CobaltWasmContext final
 
  private:
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env_;
+  TraceWrapperV8Reference<v8::Promise::Resolver> fault_resolver_;
 };
 
 }  // namespace blink

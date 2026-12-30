@@ -59,12 +59,17 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
                                      "The execution context is destroyed.");
     return nullptr;
   }
+  v8::Local<v8::Promise::Resolver> fault_resolver;
+  if (!FaultResolver(script_state).ToLocal(&fault_resolver)) {
+    // V8 threw.
+    return nullptr;
+  }
   // Fails if this thread already has a live, instantiating, or faulted env
   // (without disturbing an existing `env_`).
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env =
       cobalt::wasm::V8WasmEnv::Create(
           script_state->GetContext(),
-          context->GetTaskRunner(TaskType::kInternalDefault));
+          context->GetTaskRunner(TaskType::kInternalDefault), fault_resolver);
   if (!env) {
     V8ThrowDOMException::Throw(
         isolate, DOMExceptionCode::kInvalidStateError,
@@ -77,6 +82,20 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
   return env_.get();
 }
 
+v8::MaybeLocal<v8::Promise::Resolver> CobaltWasmContext::FaultResolver(
+    ScriptState* script_state) {
+  v8::Isolate* isolate = script_state->GetIsolate();
+  if (fault_resolver_.IsEmpty()) {
+    v8::Local<v8::Promise::Resolver> resolver;
+    if (!v8::Promise::Resolver::New(script_state->GetContext())
+             .ToLocal(&resolver)) {
+      return {};
+    }
+    fault_resolver_.Reset(isolate, resolver);
+  }
+  return fault_resolver_.Get(isolate);
+}
+
 void CobaltWasmContext::DestroyEnv() {
   // Move out before destroying so `env_` is already null during env teardown.
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env = std::move(env_);
@@ -87,6 +106,7 @@ void CobaltWasmContext::ContextDestroyed() {
 }
 
 void CobaltWasmContext::Trace(Visitor* visitor) const {
+  visitor->Trace(fault_resolver_);
   Supplement<ExecutionContext>::Trace(visitor);
   ExecutionContextLifecycleObserver::Trace(visitor);
 }

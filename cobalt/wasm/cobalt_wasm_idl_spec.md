@@ -276,6 +276,15 @@ typedef uint32_t Handle;
 // Not the handle of anything.
 const Handle INVALID_HANDLE = 0;
 
+// Size in bytes of an ErrorMessage, including its terminating 0 byte.
+const uint32_t ERROR_MESSAGE_SIZE = 256;
+
+// Why an import failed, as the host writes it: UTF-8 text that ends with a 0
+// byte, cut to fit. The host writes it only when the import fails and it has a
+// reason: otherwise the array stays as the guest passed it. For investigation
+// and logs only: the text is not stable.
+typedef ARRAY(uint8_t, ERROR_MESSAGE_SIZE) ErrorMessage;
+
 // Writes the payload of the call in progress into the guest's memory.
 // `capacity` is the size of the buffer at `dst`, if the host may write later
 // payloads there, and 0 if the buffer is for this payload only.
@@ -307,7 +316,7 @@ MODULE_EXPORT void run_viii(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2);
   The names of the parameters after `id` are free. A callback type whose signature has no run function is an error. A run function that no callback type uses is allowed.
 - **R4.26** `runtime` MUST NOT declare any other import or export. It MAY declare constants, enums, structs, typedefs and callback types, as any interface does.
 
-*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
+*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. It also declares the typedef `ErrorMessage`, an array of `ERROR_MESSAGE_SIZE` bytes in which an import writes why it failed, as text that ends with a 0 byte: `create` of `player` takes one, with `*` (6.9). The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
 
 *Informative.* App code never calls `take` and never implements a run function. The generated guest binding does both, and the generated host code calls the run functions. Section 13.2 defines how a callback is run.
 
@@ -719,7 +728,7 @@ Parts IV and V define these mappings, including the small differences between im
 | `OPTIONAL(T)` | a parameter: `const T*`, which is null if there is none. A field: a `std::optional<T>` where host code fills the struct, and a `guest::optional<const T>` where it reads the struct in the guest's memory (R16.10). | `Option<&T>` |
 | callback type | a `base::RepeatingCallback` | a generated type that wraps the closure |
 
-For byte data, `T` is `uint8_t`: `ARRAY(uint8_t)` is `base::span<const uint8_t>` on the host and `&[u8]` in the guest. A typedef of a variable-length array has no alias on either side: the generated code writes the type that it names (R16.9, R17.8). Inside a struct or an array that the host receives, a string is a `guest::string_view` and an array a `guest::span<const T>`: the pair as it is in the guest's memory, which host code reads with `get()` (R16.10, R16.36). An optional value is a `guest::optional<const T>` there: the address as it is in the guest's memory, which host code reads with `get()` too.
+For byte data, `T` is `uint8_t`: `ARRAY(uint8_t)` is `base::span<const uint8_t>` on the host and `&[u8]` in the guest. A typedef of a variable-length array has no alias on either side: the generated code writes the type that it names (R16.9, R17.8). Inside a struct or an array that the host receives, a string is a `guest::string_view` and an array a `guest::span<const T>`: the pair as it is in the guest's memory, which host code reads with `get()` (R16.10, R16.36). The Rust guest binding has the pair there too: a string is a `Str` and an array a `Slice<T>` (R17.9). An optional value is a `guest::optional<const T>` there: the address as it is in the guest's memory, which host code reads with `get()` too.
 
 ## 7. Declarations
 
@@ -1000,7 +1009,7 @@ In memory, a value of the type `OPTIONAL(T)` is one `uint32_t` word: an address.
   - the address of an optional value, if it is not 0, for one value of its type (R11.10): that of an `OPTIONAL(T)` parameter, and that of every optional value inside that data, at every depth.
 - **R12.5** The guest MUST leave the data in place and unchanged until the import returns.
 
-*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `void write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
+*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `WriteResult write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
 
 | Offset | Size | Field | Content |
 |---|---|---|---|
@@ -1053,7 +1062,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
   - *The address of an argument* (R12.4, R12.6, R12.7) is checked before the host's function is called. If the check fails, the call is a fault (chapter 15), and the host's function is not called. The address 0 of an optional argument is not checked: it says that there is no value (R11.10).
   - *An address that is stored in memory*, in the pair of a string or an array, or in an optional value, inside a struct or an array, is checked when host code reads what it refers to (R16.36). If the check fails, that is a fault inside the host's function (R15.2), and host code gets an empty string or array, or no value. An address that host code never reads is not checked.
 
-  A check that fails is a bug of the guest: a guest that is built with the generated binding gives no such address. The host logs an error, and a build with `DCHECK`s on treats it as a fatal error of the host. Another build reports the fault.
+  A check that fails is a bug of the guest: a guest that is built with the generated binding gives no such address. It is a fault (R15.1): the host logs an error and reports the fault.
 
   That an address is a multiple of the alignment of its type is not checked in every build. A build with `DCHECK`s on `DCHECK`s it, with the alignment that the host's compiler gives the type: for a 64-bit number on 32-bit x86 that is 4, where 6.12 has 8. Another build reads and writes the data where it is, which is undefined behaviour of the host for a type that is aligned to more than 1: the host trusts the guest to keep R11.3, as a guest that is built with the generated binding does (R17.30).
 - **R12.10** In a build with `DCHECK`s on, the host binding `DCHECK`s (R16.43) that every enum value that the guest passes to an import is declared (`IsValid`, R16.9). This covers a scalar argument, and an argument that is a plain struct, a fixed-size array or an array of plain elements, with the fields and the elements inside it at every depth. It covers an optional argument that names a plain struct or a fixed-size array, if there is a value. It does not cover what the host binding gives to host code without looking inside: an indirect struct, and an array whose elements are not plain (R16.35). It does not cover a `*` value either, which the host reads in place (R16.17, R16.18), or the result of an export or a callback, which is the zero value of R15.4 on a dead instance. In a build without `DCHECK`s, the host binding does not check enum values, and an undeclared one is undefined behaviour of the host: the host trusts the guest to keep R6.10.
@@ -1150,7 +1159,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 
   So the guest uses a payload as the host wrote it, and where the host wrote it. It has nothing to change in it before it reads it. A copy of a payload at another address still refers to the data of the first one.
 
-  *Informative.* A guest binding gives a string or an array of a payload to guest code as its language has it: in Rust a `&str` or a `&[T]`, which is the two words of the pair. Such a reference must not be null and must be aligned, also when it is empty. That is why the address of an empty string or array is not free in a payload. An optional value is an `Option<&T>` in Rust: one word, which is 0 for none.
+  *Informative.* A guest binding gives a string or an array of a payload to guest code as its language has it: in Rust a `&str` or a `&[T]`, which the binding makes from the two words of the pair (R17.31). Such a reference must not be null and must be aligned, also when it is empty. That is why the address of an empty string or array is not free in a payload. An optional value is an `Option<&T>` in Rust: one word, which is 0 for none.
 
   *Example.* `drm.widl` declares the callback type `void SessionUpdatedCallback(Handle drm_system, int32_t ticket, Status status, string error_message, ARRAY(uint8_t) session_id)`. Its header is laid out as a struct with these five fields would be, though no IDL file declares that struct. The generated host glue declares it, with a `guest::string_view` or a `guest::span` for the two words of a pair (11.3), and checks its size. From `cobalt/wasm/gen/host/drm_glue.cc`:
   ```cpp
@@ -1261,19 +1270,20 @@ Its Wasm parameters are the callback id and the payload size, 32, so its signatu
 ## 15. Faults and dead instances
 
 ### 15.1 Faults
-A *fault* is a guest bug that the host detects. There are four:
+A *fault* is a guest bug that the host detects. There are five:
 
 | Where | The bug |
 |---|---|
 | a call to an import | an address whose bytes do not lie inside the guest's memory (R12.9) |
 | a call to `take` | one of the cases of R13.16 |
 | a call to an import | the instance has 65,536 resources, and the import adds one more (R16.45) |
+| a call to an import | the import removes a resource that another resource depends on (R16.47) |
 | a call from host to guest (an export or a callback) | the guest traps, for example because Rust code panics |
 
-Host code can also report a guest bug that it finds in its own function, with `Fault()` of `WasmEnv`. The instance then ends as it does for one of the four.
+Host code can also report a guest bug that it finds in its own function, with `Fault()` of `WasmEnv` and a message that says what the guest did. The instance then ends as it does for one of the five.
 
-- **R15.1** A fault is unrecoverable. The host shuts the instance down: the instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault: it does the first step of R15.7 (E4.5 of the engine binding document). Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
-- **R15.2** The call that causes a fault is itself handled as a call on a dead instance (R15.5), if the host binding finds the fault before it calls the host's function: the address of an argument (R12.9), or one of the cases of `take`. A fault inside the host's function comes after that: an address that is stored in memory, when host code reads what it refers to (R12.9), `AddResource()` on an instance that has 65,536 resources (R16.45), or a call of `Fault()`. The instance is dead from the moment of the fault (R15.1), but R15.5 can't hold for the call that is running: the host's function was called, it runs to its end, and the import returns what the function returns. What the function wrote to the guest's memory stays there. From the fault on, every string and every array that the function reads in the guest's memory through a `guest::` type is empty (R16.36).
+- **R15.1** A fault is unrecoverable. The host logs an error with a message that says what the guest did. A fault is a bug in the guest, and not a fatal error of the host: in every build the host keeps running, and shuts the instance down. The instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault, with the message: it does the first step of R15.7 (E4.5 of the engine binding document). The env keeps the message of the fault that ended the instance, and `fault_message()` of `WasmEnv` returns it: the string is empty if no fault has ended the instance. After a fault the env calls its `OnFault()`, in a task: an engine layer overrides it to tell script of the fault. Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
+- **R15.2** The call that causes a fault is itself handled as a call on a dead instance (R15.5), if the host binding finds the fault before it calls the host's function: the address of an argument (R12.9), or one of the cases of `take`. A fault inside the host's function comes after that: an address that is stored in memory, when host code reads what it refers to (R12.9), `AddResource()` on an instance that has 65,536 resources (R16.45), `RemoveResource()` of a resource that another one depends on (R16.47), or a call of `Fault()`. The instance is dead from the moment of the fault (R15.1), but R15.5 can't hold for the call that is running: the host's function was called, it runs to its end, and the import returns what the function returns. What the function wrote to the guest's memory stays there. From the fault on, every string and every array that the function reads in the guest's memory through a `guest::` type is empty (R16.36).
 - **R15.3** If the instance dies during a call from host to guest, because the guest traps or because a call it makes is a fault, the host code that made the call receives the zero value, whatever the guest returns.
 - **R15.4** The *zero value* is 0 for an integer type, 0.0 for a float type, false for `bool`, and the value 0 for an enum. A function whose result is `void` just returns. For an enum this is the one exception to R6.10: the value 0 is sent whether or not the enum declares it.
 
@@ -1352,7 +1362,7 @@ Host code uses these names of the support code:
 
 | Name | What it is |
 |---|---|
-| `WasmEnv` | one instance of a guest module, with its memory. `GetWeakPtr()` gives its `WasmEnvPtr`. `task_runner()` gives the task runner of the instance's thread, and `IsOnInstanceThread()` says whether the caller is on that thread. `Fault()` reports a fault (chapter 15), on the instance's thread: host code calls it for a bug of the guest that it finds itself (R16.46). `AddResource()`, `GetResource()` and `RemoveResource()` are for the resources of the instance (16.10). |
+| `WasmEnv` | one instance of a guest module, with its memory. `GetWeakPtr()` gives its `WasmEnvPtr`. `task_runner()` gives the task runner of the instance's thread, and `IsOnInstanceThread()` says whether the caller is on that thread. `Fault()` reports a fault (chapter 15), on the instance's thread, with a message that says what the guest did: host code calls it for a bug of the guest that it finds itself (R16.46). `fault_message()` gives the message of the fault that ended the instance (R15.1). `AddResource()`, `GetResource()`, `RemoveResource()` and `AddResourceDependency()` are for the resources of the instance (16.10). |
 | `WasmEnvPtr` | a weak pointer to a `WasmEnv`: `base::WeakPtr<WasmEnv>` |
 | `guest::string_view`, `guest::span<const T>` | a string and a variable-length array in the guest's memory, inside what an import receives (R16.10). `get()` gives the data (R16.36). |
 | `guest::optional<const T>` | an optional value in the guest's memory, inside what an import receives (R16.10). `get()` gives a pointer to the value, or null (R16.36). |
@@ -2262,23 +2272,26 @@ class WasmResource {
   // ...
 };
 ```
-From `cobalt/wasm/host/core/wasm_env.h`, in the class `WasmEnv`. Each of the three has a comment there:
+From `cobalt/wasm/host/core/wasm_env.h`, in the class `WasmEnv`. Each of the four has a comment there:
 ```cpp
   uint32_t AddResource(std::unique_ptr<WasmResource> resource);
   // ...
   WasmResource* GetResource(uint32_t handle, WasmResourceType type);
   // ...
   void RemoveResource(uint32_t handle, WasmResourceType type);
+  // ...
+  void AddResourceDependency(uint32_t dependent, uint32_t dependency);
 ```
 
 - **R16.44** A resource is an object of a class that is derived from `WasmResource`. Each such class has one value of the enum `WasmResourceType`, and gives it to the constructor of `WasmResource`. A new class of resources adds its value to the enum. No class has the value `kUnknown`: the constructor of `WasmResource` treats it as a fatal error of the host.
 - **R16.45** `AddResource` gives a resource to the env, which owns it from then on, and returns the resource's handle. A handle is a `uint32_t` that is not 0, and no two resources of an instance have the same handle at the same time. Host code passes the handle to the guest as a value of the IDL: in the source tree, as the typedef `Handle` of `runtime.widl`. An instance has at most 65,536 resources at a time. Adding one more is a fault (15.1), and the result is 0. On a dead instance the result is 0 too. In both cases `AddResource` destroys the resource. `AddResource` treats a null pointer, and a resource that has a handle already, as a fatal error of the host.
 - **R16.46** `GetResource(handle, type)` returns the resource with that handle, or null if the instance has no such resource, or if the resource is of another type. A `type` of `kUnknown` is a fatal error of the host, here and in `RemoveResource`. A handle comes from the guest, so it can be any number. Host code MUST get a resource from a handle with `GetResource`, and MUST cast the result only to the class of `type`. What an import does with a handle that names no resource of its type is its own choice: nothing, or a fault.
-- **R16.47** `RemoveResource(handle, type)` destroys the resource with that handle. Where `GetResource` returns null, it does nothing. From then on the handle names no resource. A resource MAY remove itself: it is destroyed before `RemoveResource` returns.
-- **R16.48** When the instance ends, the env calls `OnWasmEnvShutdown()` of every resource that it still has, and then destroys them (R15.7). The function is private: only the env calls it, and a class of resources overrides it. Every resource is told before one is destroyed, and the order among the resources is not defined: a resource that uses another one lets go of it in `OnWasmEnvShutdown()`. A resource that host code removes is not told: it is only destroyed.
+- **R16.47** `RemoveResource(handle, type)` destroys the resource with that handle. Where `GetResource` returns null, it does nothing. From then on the handle names no resource. A resource MAY remove itself: it is destroyed before `RemoveResource` returns. Removing a resource that another resource depends on (R16.50) is a fault (15.1): `RemoveResource` then destroys nothing, the handle still names the resource, and the resource stays until the instance ends (R16.48).
+- **R16.48** When the instance ends, the env calls `OnWasmEnvShutdown()` of every resource that it still has, and then destroys them (R15.7). The function is private: only the env calls it, and a class of resources overrides it. Every resource is told before one is destroyed, and the order among the resources is not defined: a resource that uses another one lets go of it in `OnWasmEnvShutdown()`. A dependency of R16.50 does not set the order either. A resource that host code removes is not told: it is only destroyed.
 - **R16.49** A resource is created, used and destroyed on the instance's thread. It MUST NOT keep a `WasmEnv*` or a `WasmEnv&` (R16.6): it keeps a `WasmEnvPtr`, which is null when `OnWasmEnvShutdown()` or its destructor runs at the end of the instance.
+- **R16.50** `AddResourceDependency(dependent, dependency)` declares that the resource with the handle `dependent` uses the resource with the handle `dependency`, until `dependent` is removed. A resource that another one depends on can't be removed: R16.47 makes that a fault. So a resource that the platform needs for as long as another one exists is not destroyed first, whatever the order in which the guest destroys the two. Both handles MUST name a resource of the instance, and they MUST differ: host code has them from `AddResource` or has checked them with `GetResource`, in the same call. Any other handle is a fault. A dependency that is declared twice counts twice, and removing `dependent` ends both. Host code MUST NOT declare dependencies that form a cycle: the guest could then remove none of those resources. In the source tree, a player depends on its DRM system, from `cobalt_player_create()` in `player_host.cc`: the platform's player uses the platform's DRM system until the player is destroyed.
 
-*Informative.* A handle has the index of a slot of the env in its low 16 bits, and the generation of that slot in its high 16 bits, as a callback id of the guest binding has (R17.39). The env reuses the slot of a resource that is gone, with the next generation. So a handle of an earlier resource finds nothing, until its slot has been used 65,534 more times. Adding, getting and removing a resource each take constant time.
+*Informative.* A handle has the index of a slot of the env in its low 16 bits, and the generation of that slot in its high 16 bits, as a callback id of the guest binding has (R17.39). The env reuses the slot of a resource that is gone, with the next generation. So a handle of an earlier resource finds nothing, until its slot has been used 65,534 more times. Adding and getting a resource each take constant time. Removing one takes constant time, and a step for each dependency that it has (R16.50).
 
 *Example.* A class of resources, and how the imports of `system` use it. The source tree has the class `Timer` for the value `kSystemTimer`, in `cobalt/wasm/host/system/timer.h`, and `system_host.cc` of the same directory uses it. The example is a shorter class, written for this document. It leaves out what makes the timer run:
 ```cpp
@@ -2335,7 +2348,7 @@ Part V defines the Rust code that the IDL generator writes for the guest. The na
 
 A function has the same name in all three files. They are three modules, so the names do not clash: `system::cobalt_system_set_timer`, `system_glue::cobalt_system_set_timer` and `system_raw::cobalt_system_set_timer`.
 
-- **R17.2** The IDL generator also writes `lib.rs`, the root of the binding crate, once for all IDL files. It has `#![no_std]` and `extern crate alloc;` (R17.6). It declares the support files (17.2) and the three files of every interface that has declarations (R17.1) as modules. Only the `<interface>` modules are public. The support modules have `#[allow(dead_code)]`, because the interfaces of a build need not use all of the support code. The binding crate holds nothing else: app code is in another crate, which uses it. The support files MAY be in another directory than `lib.rs`. `lib.rs` then names each of them with a `#[path]` attribute above its `mod` line. In the source tree, the generated files are in `cobalt/wasm/gen/guest/` and the support files in `cobalt/wasm/guest/`, so `lib.rs` has `#[path = "../../guest/wire.rs"]` above `mod wire;`. The modules keep their names in the crate, so nothing else changes.
+- **R17.2** The IDL generator also writes `lib.rs`, the root of the binding crate, once for all IDL files. It has `#![no_std]` and `extern crate alloc;` (R17.6). It declares the support files (17.2) and the three files of every interface that has declarations (R17.1) as modules. Only the `<interface>` modules are public, and the two wire types of `wire.rs` (R17.9), which `lib.rs` gives to app code with `pub use wire::{Slice, Str};`. The support modules have `#[allow(dead_code)]`, because the interfaces of a build need not use all of the support code. The binding crate holds nothing else: app code is in another crate, which uses it. The support files MAY be in another directory than `lib.rs`. `lib.rs` then names each of them with a `#[path]` attribute above its `mod` line. In the source tree, the generated files are in `cobalt/wasm/gen/guest/` and the support files in `cobalt/wasm/guest/`, so `lib.rs` has `#[path = "../../guest/wire.rs"]` above `mod wire;`. The modules keep their names in the crate, so nothing else changes.
 
 *Example.* From `cobalt/wasm/gen/guest/lib.rs`: its attribute, the first of the three support modules, and the modules of the first and of the last interface:
 ```rust
@@ -2343,8 +2356,8 @@ A function has the same name in all three files. They are three modules, so the 
 
 extern crate alloc;
 
-// Support code. App code can't use it (R17.6). The interfaces of a build need
-// not use all of it.
+// Support code. Of it, app code uses the wire types only (R17.6). The
+// interfaces of a build need not use all of it.
 #[allow(dead_code)]
 #[path = "../../guest/callbacks.rs"]
 mod callbacks;
@@ -2362,18 +2375,18 @@ mod system_raw;
 ```
 - **R17.3** Every generated name follows 5.5. Every declaration of 17.3 to 17.6 in `<interface>.rs` is public. The names differ across interfaces (R5.14), so the items of all interfaces can be brought into one scope. The items of `<interface>_raw.rs` and `<interface>_glue.rs` are visible inside the binding crate only, except the macro of R17.22. A generated file has a `use` line for each thing of another file that it uses, and for nothing else.
 - **R17.4** No field or parameter name is a Rust keyword (R5.15), so the generated code writes each name as it is, and has no raw identifier.
-- **R17.5** App code uses the `<interface>` modules only. It can't use a raw item (17.7), a glue function (17.8) or the support code (17.2).
+- **R17.5** App code uses the `<interface>` modules, and the two wire types (R17.9). It can't use a raw item (17.7), a glue function (17.8) or the rest of the support code (17.2).
 
 ### 17.2 Support code
 The generated code builds on a small amount of hand-written code, which is the same for every interface. It is three files of the binding crate, in `cobalt/wasm/guest/`. The generated files are in `cobalt/wasm/gen/guest/`, and `lib.rs` (17.1), which is one of them, names each support file with `#[path = "../../guest/<module>.rs"]` (R17.2).
 
 | File | What it is for |
 |---|---|
-| `wire.rs` | `Pair`: a string or a variable-length array as it is in memory, and in a payload (11.3, R13.11). And the compile-time checks that a `&str` and a `&[T]` are an address and then a count in memory, and that an `Option<&T>` is one address, which is 0 for `None` (R17.31). |
+| `wire.rs` | `Str` and `Slice`, the wire types: a string and a variable-length array as they are in memory, and in a payload (11.3, R13.11). They are the types of a field and of an element (R17.9, R17.31). And the compile-time checks that an `Option<&T>` is one address, which is 0 for `None` (R17.31). |
 | `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and holds the functions of the callbacks. A registry has only the tag of its signature (R17.41), by which the table knows which registry a callback belongs to. |
 | `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and gives its header, as the host wrote it (R17.33) |
 
-- **R17.6** The support code provides the callback registry, the handling of payloads, and the layout check of R17.31. App code uses none of it. It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
+- **R17.6** The support code provides the callback registry, the handling of payloads, and the wire types and the layout check of R17.31. Of it, app code uses the two wire types only (R17.9). It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
 - **R17.7** The binding compiles only for 32-bit WebAssembly without threads (R11.1, R14.1). It writes an address as a `u32`, and the support code keeps its state in cells that are correct for one thread only. It is written in the Rust 2021 edition.
 
 ### 17.3 Types
@@ -2382,7 +2395,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 | IDL declaration | Rust |
 |---|---|
 | constant | a `pub const` of the matching type; `&str` for a `string` constant. A constant whose type is a typedef has the built-in type that the typedef names, and not the alias (R6.19). |
-| enum | a `#[repr(transparent)]` struct with one public `u32` field: `pub struct E(pub u32);`. It derives `Clone`, `Copy`, `PartialEq`, `Eq` and `Debug`. An `impl E` block has one `pub const` of the type `E` for each enumerator, with the name of 5.5, in the order of the IDL file: `pub const PRESENTING: Self = Self(2);`. |
+| enum | a `#[repr(transparent)]` struct with one `u32` field, which only the crate of the binding can name: `pub struct E(pub(crate) u32);`. It derives `Clone`, `Copy`, `PartialEq`, `Eq` and `Debug`. An `impl E` block has one `pub const` of the type `E` for each enumerator, with the name of 5.5, in the order of the IDL file: `pub const PRESENTING: Self = Self(2);`. After them it has `pub const fn raw(self) -> u32`, which gives the number, and is `#[inline]`. |
 | typedef of a number type, `bool` or `ARRAY(T, N)`, or of another such typedef | a type alias (`pub type`) |
 | typedef of `ARRAY(T)`, or of another such typedef | no type of its own: wherever it is used, the generated code writes the type it names |
 | plain struct | a `#[repr(C)]` struct with the same fields in the same order. It derives `Clone`, `Copy` and `Debug`. |
@@ -2396,32 +2409,40 @@ The generated code builds on a small amount of hand-written code, which is the s
 | `bool` | `bool` |
 | enum, struct, typedef | its generated type (R17.8) |
 | `ARRAY(T, N)` | `[T; N]` |
-| `string` | `&'a str` |
-| `ARRAY(T)` | `&'a [T]` |
+| `string` | `Str<'a>` |
+| `ARRAY(T)` | `Slice<'a, T>` |
 | `OPTIONAL(T)` | `Option<&'a T>` |
 
   `'a` is the one lifetime parameter of the struct that has the field.
-- **R17.10** A generated struct, plain or indirect, has exactly the layout of Part III. In an indirect struct, a `&'a str` or a `&'a [T]` field is in the place of the pair of 11.3, and an `Option<&'a T>` field in the place of the address of 11.5 (R17.31). The generated code checks the layout of every struct at compile time (R17.27).
-- **R17.11** Every `u32` is a valid value of the generated type of an enum (R6.10). App code reads the number as `e.0`, and makes a value of any number as `E(n)`. The type derives `PartialEq` and `Eq`, so its constants can be the patterns of a `match`. Such a `match` needs a `_` arm.
 
-*Example.* An indirect struct, an enum and a plain struct, from `cobalt/wasm/gen/guest/drm.rs`. `drm.widl` has `typedef ARRAY(uint8_t) KeyId;`, which gets no type of its own: the field `KeyId key_id` of `KeyInfo` is a `&'a [u8]`.
+  `Str` and `Slice` are the *wire types*, of `wire.rs` (17.2): a string and an array as the pair of 11.3. A wire type borrows its data for `'a`, as a `&'a str` and a `&'a [T]` do, and copies nothing. App code makes one from a reference: `Str::new(text)` or `text.into()`, and `Slice::new(elements)` or `elements.into()`. It gets the reference with `as_str()` and `as_slice()`. `Str::EMPTY` and `Slice::EMPTY` are an empty string and an empty array: a constant can have them, and it can't call `new()`. A `Str` can be used as a `str`, and a `Slice<T>` as a `[T]`: each dereferences to it. The two words of a wire type are not public. So the wire types that app code with no `unsafe` has are the two empty ones, those that it made from a reference, and those that the host wrote.
+- **R17.10** A generated struct, plain or indirect, has exactly the layout of Part III. In an indirect struct, a `Str<'a>` or a `Slice<'a, T>` field is the pair of 11.3, and an `Option<&'a T>` field in the place of the address of 11.5 (R17.31). The generated code checks the layout of every struct at compile time (R17.27).
+- **R17.11** Every `u32` is a valid value of the generated type of an enum (R6.10). App code reads the number with `e.raw()`. It can't make a value of a number: the field is not public, so the values that app code has are the constants of the type and the values that the host gave it. So app code that has no `unsafe` sends only declared values (R6.10), and values that the host has sent. The type derives `PartialEq` and `Eq`, so its constants can be the patterns of a `match`. Such a `match` needs a `_` arm.
+
+*Example.* An indirect struct, an enum and a plain struct, from `cobalt/wasm/gen/guest/drm.rs`. `drm.widl` has `typedef ARRAY(uint8_t) KeyId;`, which gets no type of its own: the field `KeyId key_id` of `KeyInfo` is a `Slice<'a, u8>`.
 ```rust
 // A key of a session, and its status.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltDrmKeyInfo<'a> {
-    pub key_id: &'a [u8],
+    pub key_id: Slice<'a, u8>,
     pub status: CobaltDrmKeyStatus,
 }
 
 // The encryption scheme of a sample, as ISO/IEC 23001 part 7 defines it.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CobaltDrmEncryptionScheme(pub u32);
+pub struct CobaltDrmEncryptionScheme(pub(crate) u32);
 
 impl CobaltDrmEncryptionScheme {
     pub const AES_CTR: Self = Self(0);
     pub const AES_CBC: Self = Self(1);
+
+    // The number of the value, as it is on the wire.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
 }
 
 // The encryption pattern of a sample, as ISO/IEC 23001 part 7 defines it.
@@ -2452,7 +2473,7 @@ A typedef of a number type is an alias: `typedef int64_t Timestamp;` of `system`
 | `T*`, a value (R6.38) | `&mut T` |
 | `ARRAY(T)*`, a buffer (R6.39) | `&mut [T]` |
 
-  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`, and one of the type `Timestamp*` is `&mut CobaltSystemTimestamp`. A lifetime is not written in a parameter: `ARRAY(string)` is `&[&str]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
+  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`, and one of the type `Timestamp*` is `&mut CobaltSystemTimestamp`. An element of an array is written as R17.9 says, and a lifetime is not written in a parameter: `ARRAY(string)` is `&[Str<'_>]`, `ARRAY(ARRAY(T))` is `&[Slice<'_, T>]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
 - **R17.13** The function is safe to call. It passes its arguments as chapter 12 says, and calls the Wasm import (R17.35).
 - **R17.14** For an `ARRAY(T)*` parameter, the buffer is the slice that the caller passes. When the import returns, the slice holds what the host left. Its length does not change.
 - **R17.15** The Wasm import itself is declared in `<interface>_raw.rs` (R17.25), with the import namespace and name of R12.1. App code can't call it.
@@ -2510,7 +2531,7 @@ The other types of parameters are in these functions. In the same file, `cobalt_
 | an indirect struct `S` | `&S<'_>` |
 | `OPTIONAL(T)` | `Option<&T>`, with the reference that a row above has for `T`. It is `None` if there is no value. |
 
-  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`. A lifetime is not written in a parameter: `ARRAY(string)` is `&[&str]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
+  A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`. An element of an array is written as R17.9 says, and a lifetime is not written in a parameter: `ARRAY(string)` is `&[Str<'_>]`, `ARRAY(ARRAY(T))` is `&[Slice<'_, T>]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
 - **R17.22** For each interface that declares exports, other than `runtime`, `<interface>_glue.rs` defines a macro, `cobalt_<interface>_exports!`, with `#[macro_export]`, and `<interface>.rs` makes it public: `pub use crate::cobalt_<interface>_exports;`. The app implements the trait for a type of its own, and invokes the macro once with that type. The macro connects the trait's functions of that type to the Wasm exports of the interface (R13.1), which are always defined (R17.26, R17.37). The app MUST invoke the macro of every interface in the binding crate that has exports: a guest module in which one is not invoked can't be instantiated.
 - **R17.23** The `&str`, slice, array and struct arguments, and what they refer to, are valid only during the call (R7.13).
 - **R17.24** `take` and the run functions are internal to the binding. The generated files of `runtime` define the run functions (R17.41), and the support code calls `take` (4.7). App code does neither: `runtime.rs` has the interface's constants and types, and no function.
@@ -2559,7 +2580,7 @@ fn start_timer() -> (CobaltRuntimeHandle, CobaltSystemTimerCallback) {
 | `f64` | `f64` |
 
 - **R17.26** For each export, and for each run function of `runtime`, `<interface>_raw.rs` defines the Wasm export (R13.1): a `#[unsafe(no_mangle)] pub extern "C"` function with the export's generated name, the Wasm parameters of R13.9, with the names of R16.28, and the Wasm result. Its body is one call of the glue function of the same name (R17.36, R17.41). The Wasm exports are defined whether or not the app invokes the macro of R17.22, so a guest module that has the binding exports every export of the IDL files (R14.4).
-- **R17.27** For each struct of the interface, plain or indirect, `<interface>_raw.rs` has an unnamed `const` block that checks, with the numbers that the IDL generator computes from Part III: the size and the alignment of the struct; the offset of each field; and, with `assert_slice_layout::<S>(&[])`, that a `&[S]` is an address and then a count (R17.31). For each enum `E` it has `assert_slice_layout::<E>(&[])`. For each type `T` that an `OPTIONAL` of the interface names, in a field or in a parameter, it has `const _: () = assert_option_layout::<T>();`, which checks that an `Option<&T>` is one address (R17.31): each type once, in the order in which the IDL file first names it so, also if another interface declares it. A check that fails stops the build.
+- **R17.27** For each struct of the interface, plain or indirect, `<interface>_raw.rs` has an unnamed `const` block that checks, with the numbers that the IDL generator computes from Part III: the size and the alignment of the struct, and the offset of each field. For each type `T` that an `OPTIONAL` of the interface names, in a field or in a parameter, it has `const _: () = assert_option_layout::<T>();`, which checks that an `Option<&T>` is one address (R17.31): each type once, in the order in which the IDL file first names it so, also if another interface declares it. A check that fails stops the build.
 
 *Informative.* The size and the alignment alone would not find two fields of the same size in the wrong order. The checks add nothing to the guest module: the compiler evaluates them and keeps no code for them.
 
@@ -2578,16 +2599,15 @@ unsafe extern "C" {
     pub(crate) fn cobalt_system_cancel_timer(timer: u32);
 }
 ```
-The layout check of the indirect struct `KeyInfo` of `drm` (17.3), from `cobalt/wasm/gen/guest/drm_raw.rs`. Its field `key_id`, a `&'a [u8]`, is in the place of the pair of 11.3 and has 8 bytes, so `status` is at 8:
+The layout check of the indirect struct `KeyInfo` of `drm` (17.3), from `cobalt/wasm/gen/guest/drm_raw.rs`. Its field `key_id`, a `Slice<'a, u8>`, is the pair of 11.3 and has 8 bytes, so `status` is at 8:
 ```rust
 const _: () = {
     assert!(size_of::<CobaltDrmKeyInfo>() == 12 && align_of::<CobaltDrmKeyInfo>() == 4);
     assert!(offset_of!(CobaltDrmKeyInfo, key_id) == 0);
     assert!(offset_of!(CobaltDrmKeyInfo, status) == 8);
-    assert_slice_layout::<CobaltDrmKeyInfo>(&[]);
 };
 ```
-The same file has `const _: () = assert_slice_layout::<CobaltDrmKeyStatus>(&[]);` for the enum `KeyStatus`, and its `cobalt_drm_get_metrics` has two Wasm parameters for the buffer, `metrics: u32, metrics_count: u32`. In `player_raw.rs`, `cobalt_player_seek` has `seek_to_timestamp: u64` for an `int64_t`, and `cobalt_player_set_volume` has `volume: f64` for a `double`. A Wasm export of `app` (10.2), from `app_raw.rs`, the generated raw ABI of `app`:
+In the same file, `cobalt_drm_get_metrics` has two Wasm parameters for the buffer, `metrics: u32, metrics_count: u32`. In `player_raw.rs`, `cobalt_player_seek` has `seek_to_timestamp: u64` for an `int64_t`, and `cobalt_player_set_volume` has `volume: f64` for a `double`. A Wasm export of `app` (10.2), from `app_raw.rs`, the generated raw ABI of `app`:
 ```rust
 #[unsafe(no_mangle)]
 pub extern "C" fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
@@ -2625,26 +2645,24 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 **How data is passed**
 
-- **R17.30** An import passes every argument where it is. The glue builds nothing and copies nothing: a `&str`, a `&[T]` of any element type, a struct, plain or indirect, a fixed-size array, and a `*` value or buffer are passed by their own address (chapter 12), and the host reads the app's memory. This includes an array of strings, an array of structs, and a struct that has strings and arrays in it. An empty string or array has a count of 0 and an address that carries no information (R11.7). An optional argument is passed as the address of its value, or as 0 for `None` (R11.10).
-- **R17.31** In the guest's memory, a `&str` and a `&[T]` MUST be the pair of 11.3: 8 bytes, aligned to 4, the address and then the count. The Rust language does not define the layout of these references, so the binding checks it at compile time: in the support code for a `&str` and for a `&[T]` of each built-in element type, with values, and in the raw files for a `&[T]` of each generated struct and enum (R17.27). With a compiler that lays them out in another way, the binding does not compile.
+- **R17.30** An import passes every argument where it is. The glue builds nothing and copies nothing: a `&str`, a `&[T]` of any element type, a struct, plain or indirect, a fixed-size array, and a `*` value or buffer are passed by their own address (chapter 12), and the host reads the app's memory. For a `&str` and a `&[T]`, the glue passes the address and the count that the reference gives, with `as_ptr()` and `len()`. This includes an array of strings, an array of structs, and a struct that has strings and arrays in it: each string and each array in them is a wire type (R17.9), which is the pair that the host reads. An empty string or array has a count of 0 and an address that carries no information (R11.7). An optional argument is passed as the address of its value, or as 0 for `None` (R11.10).
+- **R17.31** In the guest's memory, a string and a variable-length array of a struct, of an array or of a payload MUST be the pair of 11.3: 8 bytes, aligned to 4, the address and then the count. The wire types `Str` and `Slice` (R17.9) are that pair: each is a `#[repr(C)]` struct of the two words, a layout that the Rust language defines, and the support code checks its size and alignment at compile time. The binding does not use the layout of a `&str` or of a `&[T]`, which the language does not define. It makes a wire type from the address and the count that a reference gives, and a reference from a wire type with `core::slice::from_raw_parts`, and for a string with `core::str::from_utf8_unchecked` (R17.34).
 
   An `Option<&T>` MUST be the address of 11.5: 4 bytes, aligned to 4, and 0 for `None`. The Rust language defines this layout. The binding checks it at compile time all the same: in the support code that `None` is 0, and in the raw files the size and the alignment for each type that an `OPTIONAL` names (R17.27).
-
-> **Warning: R17.30 relies on something that Rust does not promise.** The address first, then the count, is what the Rust compiler does today, and, as far as is known, always has; the language does not define it. The check of R17.31 turns a compiler that differs into a build error, so the binding never passes wrong data. There is no fallback: if the check ever fails, the glue has to build the pairs in the guest, in memory of its own, before it calls an import, and to make the references of a payload from the pairs that the host wrote. A payload relies on the order of the two words as an import does: the host writes the address and then the count, and the glue reads them as a `&str` or a `&[T]` (R17.33).
 
 - **R17.32** When an export or a callback has a payload, the binding finds it in memory of the guest whose address is a multiple of 8 (13.4): in the buffer that the host has, if the payload fits it, and else with one call to `take`. That memory lives until the export or callback returns.
 
 *Informative.* The support code has one buffer for payloads, from the heap (`payload.rs`). It has no block until the first payload. When a payload does not fit, the support code frees the block that the buffer has, allocates one of 8 KB, doubled until the payload fits, and calls `take` with it and its size: the host has the new one from then on (R13.14). The host writes nothing between the two, so the block before can go first. The buffer has at most 128 KB, and never gets smaller. A payload of more than 128 KB is taken into a block of its own, with a capacity of 0, which is freed when the call ends. At most one call from host to guest is in progress (R7.15), so one buffer is enough, and one payload at a time is in it. The support code does not check that: it finds a payload that fits with one compare of its size with the size of the buffer. A host that called the guest while a call with a payload is in progress would write over that payload; the host checks R7.15 itself, in a build that has DCHECKs (R16.37).
 
-- **R17.33** The glue changes nothing in a payload. The host writes a string or a variable-length array into a payload as its address in the guest's memory and a count (R13.11), and that is what a `&str` or a `&[T]` is in the guest (R17.30). So a payload holds the Rust values as the host wrote it:
-  - The header is a struct of the Rust types that the app's function takes, and an indirect struct in the payload is the struct of the API (R17.10). That holds at any depth: in the header, in a struct, and in the elements of an array. The glue reads the start of the payload as the header (R17.36), and has no other code for what the payload holds.
+- **R17.33** The glue changes nothing in a payload. The host writes a string or a variable-length array into a payload as its address in the guest's memory and a count (R13.11), and that is what a `Str` or a `Slice` is in the guest (R17.31). So a payload holds the Rust values as the host wrote it:
+  - The header is a struct with one member for each parameter. A string or an array is its wire type there, and any other member has the Rust type that the app's function takes. An indirect struct in the payload is the struct of the API (R17.10). That holds at any depth: in the header, in a struct, and in the elements of an array. The glue reads the start of the payload as the header (R17.36). For a string or an array of the header, it gives the app's function the reference that the wire type makes, from the address and the count that the host wrote. It has no other code for what the payload holds.
   - With a count of 0, a string or an array is empty. Its address is not 0 and is aligned (R13.11), as Rust asks of a reference, and nothing is read at it.
   - An optional value is an `Option<&T>` as the host wrote it: `None` for the address 0, and else a reference to the value, which is in the payload (R13.11).
   - Every argument is a view into the payload, also a scalar one: a function with a payload has all of its parameters there (R13.9). Nothing is copied or allocated, whatever the payload holds.
 
 *Informative.* So the glue of a payload takes the same time whatever the payload holds: it has no loop over an array. The host has that loop, where it writes each pair (R16.38).
 
-- **R17.34** The binding trusts the host for what it receives. It builds a `&str` from received bytes without checking them (R6.27). It reads a `bool` byte as a `bool` (R6.4). It uses the addresses and counts of a payload as they are (R13.11), and does not check that they lie inside the payload. In a build with debug assertions, the support code checks that the header fits the payload size, and nothing more.
+- **R17.34** The binding trusts the host for what it receives. It builds a `&str` from received bytes without checking them (R6.27). It reads a `bool` byte as a `bool` (R6.4). It uses the addresses and counts of a payload as they are (R13.11), and does not check that they lie inside the payload. The support code checks that the header fits the payload size, in every build, and nothing more.
 
 *Informative.* In Rust, a `bool` that is not 0 or 1, and text that is not UTF-8, are undefined behaviour: the guest does not stop at a defined point, as it does with a panic. An enum value is never undefined behaviour: the generated type is a `u32` (R17.8).
 
@@ -2684,7 +2702,7 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
 - **R17.36** The glue function of an export does these steps:
   1. If the export has a payload (R13.9):
      - it declares the header as a local `#[repr(C)] struct Header_`, with one member for each parameter, and checks its size and alignment at compile time. The struct has a lifetime parameter, `Header_<'a>`, if a member is a string, a variable-length array, an optional value or an indirect struct;
-     - `let payload_ = Payload::take(payload_size);`. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`;
+     - `let payload_ = unsafe { Payload::take(payload_size) };`. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`. `Payload::take()` is an unsafe function, because no other payload may be in use when it is called: a call from the host takes its payload once, and such calls do not nest (R7.15);
      - `let header_ = unsafe { payload_.header::<Header_<'_>>() };`, which gives a reference to the header where it is, at the start of the payload. The host wrote it as that struct (R17.33).
   2. It calls the app's function, `__<name>(…)` (R17.37), with the arguments of the table.
   3. It returns the result: `result_ as u32` for `bool` and for an `i32`, `result_.0` for an enum, `result_ as u64` for an `i64`, and the number itself otherwise.
@@ -2692,15 +2710,15 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
   | Parameter `p` | Member of `Header_` | Argument |
   |---|---|---|
   | a number type, `bool`, an enum | the Rust type | `header_.p` |
-  | `string` | `&'a str` | `header_.p` |
-  | `ARRAY(T)` | `&'a [U]`, where `U` is the Rust type of `T` (R17.9) | `header_.p` |
+  | `string` | `Str<'a>` | `header_.p.as_str()` |
+  | `ARRAY(T)` | `Slice<'a, U>`, where `U` is the Rust type of `T` (R17.9) | `header_.p.as_slice()` |
   | `ARRAY(T, N)` | `[T; N]` | `&header_.p` |
   | a plain struct `S` | `S` | `&header_.p` |
   | an indirect struct `S` | `S<'a>` | `&header_.p` |
   | `OPTIONAL(T)` | `Option<&'a U>`, where `U` is the Rust type of `T` (R17.9) | `header_.p` |
 
   Without a payload, the arguments come from the raw parameters: `p != 0` for `bool`, `E(p)` for an enum, `p as i32` or `p as i64` for a signed number, and `p` itself for any other number.
-- **R17.37** For each export, `<interface>_glue.rs` declares the app's function: `safe fn __<name>(…)`, in an `unsafe extern "Rust"` block, where `<name>` is the export's generated name. It has the parameters and the result of the trait's function (R17.21). The macro `cobalt_<interface>_exports!` (R17.22) defines each of them, with `#[unsafe(no_mangle)]`, as a call of the trait's function of the app's type. It defines them in an unnamed `const` block, with the IDL parameter names and an underscore added. It writes a built-in type by its plain name, such as `u32`, `bool` and `&str`, and a generated type and the trait by their path from the binding crate: `$crate::<interface>::<name>`. The linker then connects the glue to the app's implementation.
+- **R17.37** For each export, `<interface>_glue.rs` declares the app's function: `safe fn __<name>(…)`, in an `unsafe extern "Rust"` block, where `<name>` is the export's generated name. It has the parameters and the result of the trait's function (R17.21). The macro `cobalt_<interface>_exports!` (R17.22) defines each of them, with `#[unsafe(no_mangle)]`, as a call of the trait's function of the app's type. It defines them in an unnamed `const` block, with the IDL parameter names and an underscore added. It writes a built-in type by its plain name, such as `u32`, `bool` and `&str`, a generated type and the trait by their path from the binding crate, `$crate::<interface>::<name>`, and a wire type as `$crate::Str` or `$crate::Slice`. The linker then connects the glue to the app's implementation.
 
 *Informative.* The arguments point into the payload, which lives until the glue function returns. The app's function takes them for any lifetime, so the compiler does not let it keep a `&str`, a slice or a struct (R17.23). What the app has to do, and what happens if it does not:
 
@@ -2729,13 +2747,15 @@ pub(crate) fn cobalt_app_on_suspend(will_resume: u32) {
 pub(crate) fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
     #[repr(C)]
     struct Header_<'a> {
-        url: &'a str,
+        url: Str<'a>,
     }
     const _: () = assert!(size_of::<Header_<'_>>() == 8 && align_of::<Header_<'_>>() == 4);
-    let payload_ = Payload::take(payload_size);
+    // SAFETY: no other payload is alive. A call from the host takes its
+    // payload once, and such calls do not nest (R7.15).
+    let payload_ = unsafe { Payload::take(payload_size) };
     // SAFETY: `Header_` is the header of this export (R13.11).
     let header_ = unsafe { payload_.header::<Header_<'_>>() };
-    let result_ = __cobalt_app_on_deep_link(header_.url);
+    let result_ = __cobalt_app_on_deep_link(header_.url.as_str());
     result_ as u32
 }
 
@@ -2762,9 +2782,9 @@ macro_rules! cobalt_app_exports {
   - It registers `run_` in the registry of the callback type's signature (R17.41), which gives the id: `runtime_glue::CALLBACKS_<SIGNATURE>.register(run_)`.
 
   Dropping the struct takes the callback out of that registry (R17.17): the glue file implements `Drop` for the struct, as a call of `runtime_glue::CALLBACKS_<SIGNATURE>.unregister(self.id)`.
-- **R17.39** A callback id is not 0 (R13.2), and no two callbacks that are in use have the same id, whatever their types (R13.3). An id that is not in use in the registry of a signature does nothing there (R13.8): that covers an id of another signature, and the id of a callback that was dropped. The binding gives the id of a dropped callback to a later callback only after at least 65,534 other callbacks have been made and dropped in between. At most 65,536 callbacks can be in use at once.
+- **R17.39** A callback id is not 0 (R13.2), and no two callbacks that are in use have the same id, whatever their types (R13.3). An id that is not in use in the registry of a signature does nothing there (R13.8): that covers an id of another signature, and the id of a callback that was dropped. The binding never gives the id of a dropped callback to a later callback: such an id does nothing, for as long as the host keeps it (R16.22). The binding has 65,536 slots for callbacks. A callback that is in use takes one slot, and a slot that has held 65,535 callbacks is not used again. So at most 65,536 callbacks can be in use at once, less the slots that are not used again, and an instance can make at most 4,294,901,760 callbacks.
 
-*Informative.* The support code makes an id from the index of a slot in one table, and the slot's generation, 16 bits each (`callbacks.rs`). The slot holds the callback's function, and the tag of the callback's registry (R17.41): an id finds a callback only in a slot that has the id's generation and the tag of the run function's registry. A slot is used again when its callback is dropped, with the next generation, and after generation 65,535 comes 1 again. So if the host still has the id of a dropped callback, and runs it when the same slot is in its 65,535th use after that one, it runs the later callback. If that one has another callback type of the same signature, its glue reads the payload as the wrong header. A correct app does not let that happen: it keeps a callback for as long as the host may run it (R17.18).
+*Informative.* The support code makes an id from the index of a slot in one table, and the slot's generation, 16 bits each (`callbacks.rs`). The slot holds the callback's function, and the tag of the callback's registry (R17.41): an id finds a callback only in a slot that has the id's generation and the tag of the run function's registry. A slot is used again when its callback is dropped, with the next generation. After generation 65,535 there is no next one: the slot is retired. It is not used again, no id finds it, and it keeps its 8 bytes in the table. So the id of a dropped callback finds no callback from then on. That holds also if the app drops a callback that the host may still run, which R17.18 tells it not to do.
 
 *Example.* `StatusCallback` of `player` has scalar parameters only and the signature `vii`, so `run_` binds them by their IDL names. From `cobalt/wasm/gen/guest/player_glue.rs`:
 ```rust
@@ -2785,11 +2805,11 @@ In the same file, `new_cobalt_player_error_callback` is the glue of `ErrorCallba
 
 **Indirect structs**
 
-- **R17.40** The glue has no code for a struct or an enum. An indirect struct in a payload is the struct of the API (R17.10), as the host wrote it (R17.33): each of its strings and arrays is a `&str` or a `&[T]` field, with the address that the host wrote. That holds for a struct in the header, in another struct and in an array, and for a struct that another interface declares. `<interface>_glue.rs` names a struct only as the type of a parameter, or of a member of a header.
+- **R17.40** The glue has no code for a struct or an enum. An indirect struct in a payload is the struct of the API (R17.10), as the host wrote it (R17.33): each of its strings and arrays is a `Str` or a `Slice` field, with the address and the count that the host wrote. That holds for a struct in the header, in another struct and in an array, and for a struct that another interface declares. `<interface>_glue.rs` names a struct only as the type of a parameter, or of a member of a header.
 
 *Informative.* One struct serves in both directions: an import passes the app's struct at its own address (R17.30), and an export or a callback gets the struct in the payload, where the host wrote it. The C++ side has a second struct for a struct that the host sends (R16.9), because the host can't fill the guest's bytes with views of its own data: a host pointer has 64 bits, and an address of the guest 32.
 
-*Example.* `SessionKeyStatusesChangedCallback` of `drm` has a parameter `ARRAY(KeyInfo) keys`, and a `KeyInfo` has an array of bytes, `key_id`. The header has the array as a slice of the struct of the API, and the glue passes it on as it is. Each `CobaltDrmKeyInfo` of it has its `key_id` as a `&[u8]`, which the host wrote (Example 2 of 13.3). From `cobalt/wasm/gen/guest/drm_glue.rs`:
+*Example.* `SessionKeyStatusesChangedCallback` of `drm` has a parameter `ARRAY(KeyInfo) keys`, and a `KeyInfo` has an array of bytes, `key_id`. The header has the array as a `Slice` of the struct of the API, and the glue passes it on as a `&[CobaltDrmKeyInfo]`. Each `CobaltDrmKeyInfo` of it has its `key_id` as a `Slice<u8>`, which the host wrote (Example 2 of 13.3). From `cobalt/wasm/gen/guest/drm_glue.rs`:
 ```rust
 pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
     mut f_: impl FnMut(CobaltRuntimeHandle, &[u8], &[CobaltDrmKeyInfo<'_>]) + 'static,
@@ -2798,14 +2818,16 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
         #[repr(C)]
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
-            session_id: &'a [u8],
-            keys: &'a [CobaltDrmKeyInfo<'a>],
+            session_id: Slice<'a, u8>,
+            keys: Slice<'a, CobaltDrmKeyInfo<'a>>,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
-        let payload_ = Payload::take(payload_size);
+        // SAFETY: no other payload is alive. A call from the host takes its
+        // payload once, and such calls do not nest (R7.15).
+        let payload_ = unsafe { Payload::take(payload_size) };
         // SAFETY: `Header_` is the header of this callback type (R13.11).
         let header_ = unsafe { payload_.header::<Header_<'_>>() };
-        f_(header_.drm_system, header_.session_id, header_.keys)
+        f_(header_.drm_system, header_.session_id.as_slice(), header_.keys.as_slice())
     };
     CobaltDrmSessionKeyStatusesChangedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
@@ -2848,7 +2870,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; and more callbacks in use at once than R17.39 allows. In a build that has debug assertions enabled, it also panics if the host calls a run function while a callback is running, which breaks R7.15. Another build does not check it. A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
+- **R17.43** The binding panics in these cases: a `take` that returns 0; a payload that is smaller than its header (R17.34); a callback that is made when no slot is left for it (R17.39); and a call of a run function while a callback is running, which breaks R7.15. The binding checks the last case in every build, for a callback that is in use: for one that the guest has dropped, the call does nothing (R13.8). A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
 
 ---
 
