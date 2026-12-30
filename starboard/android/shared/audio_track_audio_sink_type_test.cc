@@ -547,6 +547,279 @@ TEST_F(AudioTrackAudioSinkTest, WritesWhilePausedWhenAllowAudioWritingOnPause) {
   EXPECT_GT(track_ptr->written_frames(), 0);
 }
 
+// Waits up to |timeout_ms| for |condition|; returns its final value.
+template <typename Condition>
+bool WaitFor(Condition condition, int timeout_ms = 1000) {
+  for (int elapsed_ms = 0; !condition() && elapsed_ms < timeout_ms;
+       elapsed_ms += 10) {
+    usleep(10'000);
+  }
+  return condition();
+}
+
+constexpr int kTestTunnelModeAudioSessionId = 1;
+
+class AudioTrackAudioSinkSeekHoldTest : public AudioTrackAudioSinkTest {
+ protected:
+  // Creates a sink with Int16 samples so that writes carry a sync time. It
+  // writes while paused unless |allow_audio_writing_on_pause| is false.
+  std::unique_ptr<AudioTrackAudioSink> CreateSink(
+      bool tunneled,
+      bool hold,
+      FakeAudioTrack** track_ptr,
+      bool allow_audio_writing_on_pause = true) {
+    const std::optional<int> session_id =
+        tunneled ? std::optional<int>(kTestTunnelModeAudioSessionId)
+                 : std::nullopt;
+    auto fake_track = std::make_unique<FakeAudioTrack>(
+        2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, session_id);
+    *track_ptr = fake_track.get();
+    AudioTrackAudioSinkType::Options options;
+    options.allow_audio_writing_on_pause = allow_audio_writing_on_pause;
+    options.hold_writes_until_seek_start_time = hold;
+    return AudioTrackAudioSink::CreateForTesting(
+        2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_, 1024,
+        512, callbacks_, /*start_media_time=*/0, session_id, options,
+        std::move(fake_track), this);
+  }
+
+  // Flushes |sink| as a seek with a reused sink does, and waits until the
+  // audio thread has processed the flush.
+  void FlushAndWait(AudioTrackAudioSink* sink, FakeAudioTrack* track_ptr) {
+    const int flushes = track_ptr->pause_and_flush_count();
+    EXPECT_TRUE(sink->Flush());
+    ASSERT_TRUE(WaitFor(
+        [&] { return track_ptr->pause_and_flush_count() == flushes + 1; }));
+  }
+
+  AudioTrackAudioSinkType::Callbacks callbacks_{UpdateSourceStatusCB,
+                                                ConsumeFramesCB,
+                                                /*error=*/nullptr};
+};
+
+// Base behaviour: a tunneled sink reused across a seek writes again as soon as
+// it has processed the flush, whatever the source still reports (before the
+// renderer resets its frame buffer, that is audio from before the seek),
+// stamped with the start time from before the seek.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledWritesAfterSeekFlushWithoutHold) {
+  is_playing_ = false;
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/false, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+  EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 0);
+}
+
+// With the hold, a tunneled sink writes nothing between the seek flush and
+// Resume(), even with audio writing on pause and frames reported by the source
+// and after SetStartTime(); the first write after Resume() uses the new start
+// time. AudioRendererSinkAndroid::Start() calls SetStartTime() then Resume().
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledHoldsWritesAfterSeekFlushUntilResume) {
+  // Declared before the sink so that it outlives the audio thread; the callback
+  // is set before the thread starts.
+  std::atomic<int> status_reads = 0;
+  on_update_source_status_ = [&] { ++status_reads; };
+  is_playing_ = false;
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  // Not held before any flush: writing on pause works as usual.
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+  // While held, the sink doesn't even read the source status, which the
+  // renderer is resetting for the seek.
+  const int reads_after_flush = status_reads;
+  usleep(200'000);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+  EXPECT_EQ(status_reads, reads_after_flush);
+
+  // The new start time alone doesn't release the hold: the renderer calls
+  // Resume() once seek setup is complete.
+  sink->SetStartTime(30'000'000);
+  usleep(200'000);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+  EXPECT_EQ(status_reads, reads_after_flush);
+
+  sink->Resume();
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+  EXPECT_GT(status_reads, reads_after_flush);
+  EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 30'000'000);
+}
+
+// Each seek holds again: the first write after every Resume() carries that
+// seek's start time.
+TEST_F(AudioTrackAudioSinkSeekHoldTest, TunneledHoldsAgainOnEverySeek) {
+  is_playing_ = false;
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  for (int64_t start_time : {30'000'000, 90'000'000}) {
+    SCOPED_TRACE(start_time);
+    ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+    sink->SetStartTime(start_time);
+    usleep(100'000);
+    EXPECT_EQ(track_ptr->written_frames(), 0);
+
+    sink->Resume();
+    ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+    EXPECT_EQ(track_ptr->first_sync_time_since_flush(), start_time);
+  }
+}
+
+// A held sink that is destroyed without Resume() (e.g. the audio format changes
+// after the seek, so the renderer stops the sink and creates a new one) shuts
+// down without writing.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledHeldSinkIsDestroyedWithoutResume) {
+  is_playing_ = false;
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+  usleep(100'000);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+  // Returns once the audio thread has exited.
+  sink.reset();
+}
+
+// Also when SetStartTime() and Resume() come before the audio thread processes
+// the flush.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledFirstWriteUsesStartTimeResumedBeforeFlushIsProcessed) {
+  // Declared before the sink so that they outlive its audio thread, and the
+  // callback is set before the thread starts. Once armed, the callback stalls
+  // the audio thread in the source status read so that the flush, the new
+  // start time and Resume() all land before it processes the flush.
+  std::atomic<bool> should_stall = false;
+  std::atomic<bool> stalled = false;
+  std::atomic<bool> release = false;
+  on_update_source_status_ = [&] {
+    if (!should_stall || release) {
+      return;
+    }
+    stalled = true;
+    while (!release) {
+      usleep(1'000);
+    }
+  };
+  is_playing_ = false;
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  // Never leave the audio thread stalled when the test ends (also on an early
+  // ASSERT failure), or the sink's destructor would wait for it forever.
+  struct Releaser {
+    std::atomic<bool>* release;
+    ~Releaser() { *release = true; }
+  } releaser{&release};
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  should_stall = true;
+  ASSERT_TRUE(WaitFor([&] { return stalled.load(); }));
+  EXPECT_TRUE(sink->Flush());
+  sink->SetStartTime(30'000'000);
+  sink->Resume();
+  release = true;
+
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->pause_and_flush_count() == 1; }));
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+  EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 30'000'000);
+  sink.reset();
+}
+
+// Without writing on pause, a tunneled sink can still write pre-seek frames
+// after the seek flush while the source status read races the renderer's reset
+// (it still reports playing with frames): base behaviour, the first write
+// carries the start time from before the seek.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledWithoutWritingOnPauseWritesAfterSeekFlushWithoutHold) {
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/false, &track_ptr,
+                         /*allow_audio_writing_on_pause=*/false);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+  EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 0);
+}
+
+// The hold doesn't depend on writing on pause: without it, a tunneled sink
+// still writes nothing between the seek flush and Resume(), even while the
+// source reports playing with frames, and the first write after Resume() uses
+// the new start time.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledWithoutWritingOnPauseHoldsWritesUntilResume) {
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr,
+                         /*allow_audio_writing_on_pause=*/false);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+  ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+  usleep(200'000);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+
+  sink->SetStartTime(30'000'000);
+  sink->Resume();
+  ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+  EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 30'000'000);
+}
+
+// The hold is for tunnel mode only: a non-tunneled sink with the option set
+// behaves exactly as without it (writes resume right after the flush).
+TEST_F(AudioTrackAudioSinkSeekHoldTest, NonTunneledIgnoresHold) {
+  for (bool hold : {false, true}) {
+    SCOPED_TRACE(hold);
+    is_playing_ = false;
+    FakeAudioTrack* track_ptr = nullptr;
+    auto sink = CreateSink(/*tunneled=*/false, hold, &track_ptr);
+    ASSERT_NE(sink, nullptr);
+    ASSERT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+
+    ASSERT_NO_FATAL_FAILURE(FlushAndWait(sink.get(), track_ptr));
+    EXPECT_TRUE(WaitFor([&] { return track_ptr->written_frames() > 0; }));
+    EXPECT_EQ(track_ptr->first_sync_time_since_flush(), 0);
+  }
+}
+
+// The hold applies only after a seek flush: an ordinary pause and resume of a
+// tunneled sink is unchanged, including writing while paused.
+TEST_F(AudioTrackAudioSinkSeekHoldTest,
+       TunneledHoldDoesNotAffectPauseAndResume) {
+  FakeAudioTrack* track_ptr = nullptr;
+  auto sink = CreateSink(/*tunneled=*/true, /*hold=*/true, &track_ptr);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_TRUE(WaitFor([&] {
+    return track_ptr->play_state() == AudioTrack::PlayState::kPlaying;
+  }));
+
+  is_playing_ = false;
+  ASSERT_TRUE(WaitFor([&] {
+    return track_ptr->play_state() == AudioTrack::PlayState::kPaused;
+  }));
+  const int64_t written_at_pause = track_ptr->written_frames();
+  frames_in_buffer_ = 1024;
+  EXPECT_TRUE(
+      WaitFor([&] { return track_ptr->written_frames() > written_at_pause; }));
+
+  is_playing_ = true;
+  EXPECT_TRUE(WaitFor([&] {
+    return track_ptr->play_state() == AudioTrack::PlayState::kPlaying;
+  }));
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 0);
+}
+
 // Simulates the platform recreating the AudioTrack with a start threshold that
 // the sink buffer can never fill (b/573043984), e.g. after an audio route
 // switch to a Cast speaker group.

@@ -116,6 +116,18 @@ STARBOARD_FEATURE(kAreaBasedVideoBufferBudget,
                   "AreaBasedVideoBufferBudget",
                   false)
 
+// When the audio sink is reused across a seek (FlushAudioTrackDuringSeek), the
+// AudioTrack sink can keep writing while paused (allow_audio_writing_on_pause)
+// after it processes the seek's flush but before the renderer has reset its
+// frame buffer and the new start time is set, so pre-seek frames are written
+// stamped with the pre-seek start time (in tunnel mode the audio HAL then syncs
+// to a stale first audio timestamp). Set the following variable to true to
+// hold all writes after a seek flush until the sink is resumed, after the new
+// start time is set (tunnel mode only).
+STARBOARD_FEATURE(kAudioSinkHoldWritesUntilSeekStartTime,
+                  "AudioSinkHoldWritesUntilSeekStartTime",
+                  false)
+
 // Clears the punch-out video surface on the calling thread instead of posting
 // to the GPU thread.
 STARBOARD_FEATURE(kClearVideoSurfaceOnCallingThread,

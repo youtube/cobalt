@@ -63,6 +63,9 @@ class FakeAudioTrack : public AudioTrack {
   double volume() const;
   PlayState play_state() const;
   int pause_and_flush_count() const;
+  // The sync time passed with the first write after the last PauseAndFlush()
+  // (or creation), if any (sync-time writes only).
+  std::optional<int64_t> first_sync_time_since_flush() const;
   std::optional<int> tunnel_mode_audio_session_id() const {
     return tunnel_mode_audio_session_id_;
   }
@@ -83,6 +86,7 @@ class FakeAudioTrack : public AudioTrack {
   PlayState play_state_ = PlayState::kStopped;
   int pause_and_flush_count_ = 0;
   int64_t written_frames_ = 0;
+  std::optional<int64_t> first_sync_time_since_flush_;
   int64_t consumed_frames_ = 0;
   double playback_rate_ = 1.0;
   double volume_ = 1.0;
