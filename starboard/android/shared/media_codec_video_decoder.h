@@ -18,22 +18,20 @@
 #include <jni.h>
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "starboard/android/shared/decode_target.h"
+#include "starboard/android/shared/decode_target_manager.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/max_media_codec_output_buffers_lookup_table.h"
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
+#include "starboard/android/shared/tunnel_mode_preroll_controller.h"
 #include "starboard/android/shared/video_frame_tracker.h"
-#include "starboard/android/shared/video_surface_texture_bridge.h"
-#include "starboard/android/shared/video_window.h"
+#include "starboard/android/shared/video_surface_controller.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/ref_counted.h"
 #include "starboard/common/result.h"
@@ -84,9 +82,7 @@ inline bool IsAndroidVideoDecoderImprovementEnabled(
 
 class MediaCodecVideoDecoder : public VideoDecoder,
                                public MediaCodecDecoder::Host,
-                               public VideoSurfaceTextureBridge::Host,
-                               private JobQueue::JobOwner,
-                               private VideoSurfaceHolder {
+                               private JobQueue::JobOwner {
  public:
   struct StreamConfig {
     VideoStreamInfo video_stream_info;
@@ -116,23 +112,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     int64_t flush_delay_usec = 0;
   };
 
-  // Operations on the video surface of VideoSurfaceView, which punch-out
-  // decoders render to unless |StreamConfig::surface_view| is set. They are
-  // forwarded to the corresponding VideoSurfaceHolder functions, e.g. Acquire()
-  // to AcquireVideoSurface(), unless replaced via CreateForTesting().
-  class VideoSurface {
-   public:
-    virtual ~VideoSurface() = default;
-
-    virtual jni_zero::ScopedJavaLocalRef<jobject> Acquire() = 0;
-    virtual void Release() = 0;
-    virtual bool IsHeldByAnotherHolder() const = 0;
-    virtual void CleanUp(
-        SbDecodeTargetGraphicsContextProvider* gpu_provider) = 0;
-    virtual void Reset() = 0;
-    virtual void SetVisible(bool visible) = 0;
-    virtual void ShowWithNextFrame() = 0;
-  };
+  using VideoSurface = VideoSurfaceController::VideoSurface;
 
   class Sink;
 
@@ -187,11 +167,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void ResetForTeardown() override;
   SbDecodeTarget GetCurrentDecodeTarget() override;
 
-  void UpdateDecodeTargetSizeAndContentRegion_Locked();
   void SetPlaybackRate(double playback_rate);
 
-  void OnFrameAvailable() override;
-  void OnSurfaceDestroyed() override;
+  void OnSurfaceDestroyed();
 
  private:
   // Outcome of a successful InitializeCodec() call.
@@ -233,15 +211,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool IsBufferDecodeOnly(
       const scoped_refptr<InputBuffer>& input_buffer) override;
 
-  void TryToSignalPrerollForTunnelMode();
   void OnFrameRendered(int64_t frame_timestamp);
   void OnFirstTunnelFrameReady();
-  void OnTunnelModeCheckForNeedMoreInput();
 
   // Called with |rendered| set to true right before a frame is released to the
   // surface for rendering, or with false when it's released without rendering.
   void OnVideoFrameRelease(bool rendered);
-  void MaybeHideVideoSurfaceOnTeardown();
 
   void ReportError(SbPlayerError error, const std::string& error_message);
 
@@ -256,8 +231,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   ErrorCB error_cb_;
   DrmSystem* drm_system_;
   const SbPlayerOutputMode output_mode_;
-  SbDecodeTargetGraphicsContextProvider* const
-      decode_target_graphics_context_provider_;
   std::optional<Size> max_video_size_;
 
   // Android doesn't officially support multi concurrent codecs. But the device
@@ -275,9 +248,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // single threaded decoder thread into separate input and output processing
   // threads when enabled.
   const bool use_dual_threads_;
-
-  // SurfaceView from AndroidOverlay passed from StarboardRenderer to SbPlayer.
-  jni_zero::ScopedJavaGlobalRef<jobject> surface_view_;
 
   const bool enable_flush_during_seek_;
   const int64_t reset_delay_usec_;
@@ -298,12 +268,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
-  const uint32_t decoder_improvements_flags_;
-  // True if the video surface of VideoSurfaceView is hidden on teardown, and
-  // shown together with the first frame of the next playback, instead of being
-  // cleared via EGL. It's false when rendering to an AndroidOverlay surface,
-  // i.e. |surface_view_|. See |kApplyTransactionToFrameOnSurfaceCleanup|.
-  const bool apply_transaction_to_frame_on_surface_cleanup_;
 
   // On some platforms tunnel mode is only supported in the secure pipeline.  So
   // we create a dummy drm system to force the video playing in secure pipeline
@@ -313,27 +277,11 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool is_video_frame_tracker_enabled_;
   std::unique_ptr<VideoFrameTracker> video_frame_tracker_;
 
-  // Preroll in tunnel mode is handled in this class instead of in the renderer.
-  std::atomic_bool tunnel_mode_prerolling_{true};
-  std::atomic_bool tunnel_mode_first_frame_rendered_{false};
-  std::atomic_int tunnel_mode_prerolled_frames_{0};
+  // Non-null only in tunnel mode.
+  std::unique_ptr<TunnelModePrerollController> tunnel_mode_preroll_controller_;
 
-  // Since GetCurrentDecodeTarget() needs to be called from an arbitrary thread
-  // to obtain the current decode target (which ultimately ends up being a
-  // copy of |decode_target_|), we need to safe-guard access to |decode_target_|
-  // and we do so through this mutex.
-  std::mutex decode_target_mutex_;
-
-  // If decode-to-texture is enabled, then we store the decode target texture
-  // inside of this |decode_target_| member.
-  DecodeTarget* decode_target_ = nullptr;
-
-  // The size infos of the frames in use, i.e. the frames being displayed, and
-  // the frames recently decoded frames and pending display.
-  // They are the same at most of the time, but they can be different when there
-  // is a format change. For example, when the newly decoded frames are at
-  // 1080p, and the frames being played are still at 480p.
-  std::vector<FrameSize> frame_sizes_;
+  // Non-null only in decode-to-texture mode.
+  const std::unique_ptr<DecodeTargetManager> decode_target_manager_;
 
   double playback_rate_ = 1.0;
 
@@ -344,13 +292,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // media_codec_factory_ cannot be null.
   const std::unique_ptr<MediaCodec::Factory> media_codec_factory_;
 
-  // Forwards to the VideoSurfaceHolder base. Null if replaced in tests.
-  class VideoSurfaceHolderAdapter;
-  const std::unique_ptr<VideoSurface> video_surface_holder_adapter_;
-  // Not null. Points to |video_surface_holder_adapter_|, unless replaced in
-  // tests.
-  VideoSurface* const video_surface_;
-
   std::unique_ptr<MediaCodecDecoder> media_decoder_;
 
   std::atomic<int32_t> number_of_frames_being_decoded_{0};
@@ -359,28 +300,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool is_flushed_ = false;
 
   int input_buffer_written_ = 0;
-  bool first_texture_received_ = false;
   bool end_of_stream_written_ = false;
   volatile int64_t first_buffer_timestamp_;  // microseconds
-  std::atomic_bool has_new_texture_available_{false};
-  // Set when the first frame is drawn, or when the surface is hidden on
-  // teardown, so that the surface is shown at most once per decoder.
-  std::atomic_bool has_drawn_first_frame_{false};
-
-  // Accessed only on the decoder thread. |owns_video_surface_| tracks active
-  // surface ownership, while |needs_surface_reset_or_cleanup_| remains true
-  // across codec resets/teardowns unless the surface itself is destroyed.
-  bool owns_video_surface_ = false;
-  bool needs_surface_reset_or_cleanup_ = false;
-  // Only used on the decoder thread.
-  bool has_hidden_video_surface_on_teardown_ = false;
-  // The acquired global video surface, kept only while a codec creation retry
-  // is pending so that the retry can reuse it. Reset once a codec is created
-  // and in TeardownCodec().
-  jni_zero::ScopedJavaGlobalRef<jobject> j_acquired_video_surface_;
-  std::mutex surface_destroy_mutex_;
-  std::condition_variable surface_condition_variable_;
-  bool surface_destroyed_ = false;  // Guarded by |surface_destroy_mutex_|.
 
   std::vector<scoped_refptr<InputBuffer>> pending_input_buffers_;
   // Stream info that the codec is created for: that of the constructor, then
@@ -417,6 +338,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   JobQueue::JobToken codec_creation_retry_job_ =
       JobQueue::JobToken::kUnscheduled;
 
+  VideoSurfaceController video_surface_controller_;
+
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,
       VideoSurface* video_surface,
@@ -425,8 +348,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       const TunnelModeConfig& tunnel_mode_config,
       const PipelineConfig& pipeline_config,
       const PlatformOptions& platform_options);
-
-  const std::unique_ptr<VideoSurfaceTextureBridge> surface_texture_bridge_;
 };
 
 }  // namespace starboard
