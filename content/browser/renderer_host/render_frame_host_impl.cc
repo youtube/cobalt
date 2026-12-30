@@ -195,7 +195,11 @@
 #endif
 #include "content/browser/web_exposed_isolation_info.h"
 #include "content/browser/web_package/prefetched_signed_exchange_cache.h"
+#if !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 #include "content/browser/webauth/authenticator_impl.h"
+#else
+#include "third_party/blink/public/mojom/webauthn/authenticator.mojom.h"
+#endif  // !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 #include "content/browser/webauth/webauth_request_security_checker_impl.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 #include "content/browser/webid/flags.h"
@@ -15336,11 +15340,13 @@ void RenderFrameHostImpl::GetWebAuthenticationService(
     return;
   }
 
+#if !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 #if !BUILDFLAG(IS_ANDROID)
   AuthenticatorImpl::Create(this, std::move(receiver));
 #else
   GetJavaInterfaces()->GetInterface(std::move(receiver));
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 }
 
 void RenderFrameHostImpl::GetPushMessaging(

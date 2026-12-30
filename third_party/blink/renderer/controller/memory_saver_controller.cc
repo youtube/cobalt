@@ -32,7 +32,7 @@ MemorySaverController::MemorySaverController() {
   if (base::FeatureList::IsEnabled(
           features::kCobaltV8MemorySaverOnMemoryPressure)) {
     memory_pressure_listener_registration_ =
-        std::make_unique<base::MemoryPressureListenerRegistration>(
+        std::make_unique<base::AsyncMemoryPressureListenerRegistration>(
             FROM_HERE,
             base::MemoryPressureListenerTag::kCobaltMemorySaverController,
             this);
