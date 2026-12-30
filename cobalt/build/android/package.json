@@ -175,6 +175,7 @@
                 "obj/ui/base/clipboard_jni_headers_java.javac.jar",
                 "obj/ui/base/ime/mojom/mojom_java.javac.jar",
                 "obj/ui/base/select_file_dialog_jni_headers_java.javac.jar",
+                "obj/ui/color/ui_color_android_java.javac.jar",
                 "obj/ui/gfx/geometry/mojom/mojom_java.javac.jar",
                 "obj/ui/gl/gl_jni_headers_java.javac.jar",
                 "obj/url/url_java.javac.jar"
@@ -859,6 +860,10 @@
                 {
                     "from_file": "obj/ui/base/select_file_dialog_jni_headers_java.javac.jar",
                     "to_file": "jar/ui_base_select_file_dialog_jni_headers_java.jar"
+                },
+                {
+                    "from_file": "obj/ui/color/ui_color_android_java.javac.jar",
+                    "to_file": "jar/ui_color_ui_color_android_java.jar"
                 },
                 {
                     "from_file": "obj/ui/gfx/geometry/mojom/mojom_java.javac.jar",

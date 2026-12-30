@@ -317,6 +317,7 @@ target(link_target_type, "renderer") {
     "//third_party/icu",
     "//third_party/libyuv",
     "//third_party/sqlite",
+    "//third_party/webrtc_overrides:webrtc_component",
     "//third_party/widevine/cdm:headers",
     "//ui/accessibility",
     "//ui/base",

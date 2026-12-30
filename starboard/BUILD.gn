@@ -33,12 +33,7 @@ if (!is_cobalt) {
       deps += [ "//$starboard_path/platform_targets" ]
     }
 
-    if (platform_tests_path == "") {
-      deps += [
-        ":starboard_platform_tests($starboard_toolchain)",
-        ":starboard_platform_tests_install($starboard_toolchain)",
-      ]
-    } else {
+    if (platform_tests_path != "") {
       deps += [ platform_tests_path ]
     }
 
@@ -215,29 +210,6 @@ if (current_toolchain == starboard_toolchain) {
   group("starboard_shared") {
     public_deps = [ ":starboard_headers_only" ]
     deps = [ ":starboard" ]
-  }
-
-  if (platform_tests_path == "") {
-    # If 'starboard_platform_tests' is not defined by the platform, then an
-    # empty 'starboard_platform_tests' target is defined.
-    target(starboard_level_gtest_target_type, "starboard_platform_tests") {
-      testonly = true
-
-      deps = [ ":starboard_test_main" ]
-
-      public_deps = [
-        ":starboard_with_main",
-        "//testing/gmock",
-        "//testing/gtest",
-      ]
-    }
-  }
-
-  group("starboard_with_main") {
-    public_deps = [ ":starboard_group" ]
-    if (sb_is_modular && !sb_is_evergreen) {
-      public_deps += [ "//$starboard_path:starboard_platform_with_main" ]
-    }
   }
 
   # Where Starboard is built in the default toolchain, on Android and tvOS,
