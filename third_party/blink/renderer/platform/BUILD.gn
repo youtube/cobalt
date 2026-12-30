@@ -265,6 +265,7 @@ group("blink_platform_public_deps") {
     "//third_party/boringssl",
     "//third_party/libwebp",
     "//third_party/ots",
+    "//third_party/webrtc_overrides:webrtc_component",
     "//ui/gfx/animation/keyframe",
     "//url",
     "//v8",
@@ -1764,7 +1765,7 @@ component("platform") {
   if (is_ios) {
     sources += [ "fonts/ios/font_cache_ios.mm" ]
   }
-  if (is_linux && !is_cobalt_hermetic_build || is_chromeos) {
+  if ((is_linux && !is_cobalt_hermetic_build) || is_chromeos) {
     sources += [
       "fonts/linux/font_cache_linux.cc",
       "fonts/linux/font_unique_name_lookup_linux.cc",
@@ -1892,7 +1893,6 @@ component("platform") {
     "//third_party/libgav1:libgav1_parser",
     "//third_party/libyuv",
     "//third_party/one_euro_filter",
-    "//third_party/webrtc_overrides:webrtc_component",
     "//third_party/zlib/google:compression_utils",
     "//ui/base/cursor/mojom:cursor_type_blink",
     "//ui/base/prediction",
@@ -2036,6 +2036,16 @@ component("platform") {
       "peerconnection/h265_parameter_sets_tracker.cc",
       "peerconnection/h265_parameter_sets_tracker.h",
     ]
+  }
+
+  if (!use_webrtc_peer_connection) {
+    sources -= filter_include(sources,
+                              [
+                                "p2p/*",
+                                "peerconnection/*",
+                              ])
+    sources += [ "peerconnection/rtc_api_name.h" ]
+    deps -= [ "//components/webrtc:net_address_utils" ]
   }
 
   if (!is_debug && !optimize_for_size) {
@@ -2615,31 +2625,46 @@ source_set("blink_platform_unittests_sources") {
   if (is_cobalt) {
     sources -= [ "text/text_encoding_detector_test.cc" ]
   }
+
+  if (!use_webrtc_peer_connection) {
+    sources -= filter_include(sources,
+                              [
+                                "p2p/*",
+                                "peerconnection/*",
+                              ])
+    deps -= [
+      ":bridge_ice_controller_tests",
+      "//third_party/webrtc/api/task_queue:task_queue_test",
+      "//third_party/webrtc_overrides:metronome_like_task_queue_test",
+    ]
+  }
 }
 
-source_set("bridge_ice_controller_tests") {
-  visibility = []  # Allow re-assignment of list.
-  visibility = [ ":*" ]
-  testonly = true
+if (use_webrtc_peer_connection) {
+  source_set("bridge_ice_controller_tests") {
+    visibility = []  # Allow re-assignment of list.
+    visibility = [ ":*" ]
+    testonly = true
 
-  sources = [
-    "peerconnection/bridge_ice_controller_test.cc",
-    "peerconnection/fake_connection_factory_test.cc",
-    "peerconnection/fake_connection_test_base.h",
-    "peerconnection/ice_proposal_test.cc",
-    "peerconnection/webrtc_connection_matchers.h",
-  ]
+    sources = [
+      "peerconnection/bridge_ice_controller_test.cc",
+      "peerconnection/fake_connection_factory_test.cc",
+      "peerconnection/fake_connection_test_base.h",
+      "peerconnection/ice_proposal_test.cc",
+      "peerconnection/webrtc_connection_matchers.h",
+    ]
 
-  deps = [
-    ":test_support",
-    "//components/webrtc:thread_wrapper",
-    "//third_party/webrtc_overrides:ice_controller_test_utils",
-    "//third_party/webrtc_overrides:webrtc_component",
-  ]
+    deps = [
+      ":test_support",
+      "//components/webrtc:thread_wrapper",
+      "//third_party/webrtc_overrides:ice_controller_test_utils",
+      "//third_party/webrtc_overrides:webrtc_component",
+    ]
 
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+    # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
+    # enable the diagnostic by removing this line.
+    configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+  }
 }
 
 if (is_ios) {
@@ -2883,7 +2908,7 @@ blink_fuzzer_test("mathml_operator_dictionary_fuzzer") {
   additional_configs = [ "//third_party/blink/renderer:inside_blink" ]
 }
 
-if (rtc_use_h265) {
+if (use_webrtc_peer_connection && rtc_use_h265) {
   # Fuzzer for blink::H265ParameterSetsTracker
   blink_fuzzer_test("h265_parameter_sets_tracker_fuzzer") {
     sources = [ "peerconnection/h265_parameter_sets_tracker_fuzzer.cc" ]
