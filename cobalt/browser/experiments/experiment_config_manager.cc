@@ -248,4 +248,13 @@ void ExperimentConfigManager::StoreSafeConfig() {
   called_store_safe_config_ = true;
 }
 
+void ExperimentConfigManager::RecordFieldTrialTestingConfigApplied() {
+  if (cached_config_type_) {
+    return;
+  }
+  cached_config_type_ = ExperimentConfigType::kEmptyConfig;
+  base::UmaHistogramEnumeration("Cobalt.Finch.ConfigOutcome",
+                                FinchConfigOutcome::kFieldTrialTestingConfig);
+}
+
 }  // namespace cobalt

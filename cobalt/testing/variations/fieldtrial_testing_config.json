@@ -1,0 +1,341 @@
+{
+    "CobaltApplyTransactionToFrameOnSurfaceCleanupStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "ApplyTransactionToFrameOnSurfaceCleanup"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltAsyncAudioSinkCreateStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltAsyncAudioSinkCreate"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltBypassHtmlPreloadScannerStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltBypassHTMLPreloadScanner"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltEnableQuicStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "QuicOn",
+                    "params": {
+                        "CobaltEnableQuic_broken_initial_delay_s": "0",
+                        "CobaltEnableQuic_broken_max_delay_s": "0",
+                        "CobaltEnableQuic_connection_options": "none",
+                        "CobaltEnableQuic_mark_broken_on_blackhole": "false"
+                    },
+                    "enable_features": [
+                        "CobaltEnableQuic"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltFinchTestLaunch": [
+        {
+            "platforms": [
+                "android",
+                "ios",
+                "linux"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "params": {
+                        "TestFinchFeatureParam": "1"
+                    },
+                    "enable_features": [
+                        "TestFinchFeature"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltFlushHttpServerPropertiesOnPauseStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltFlushHttpServerPropertiesOnPause"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltFlushStorageOnFreezeStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "params": {
+                        "CobaltFreezeOnBackground_delay_ms": "1500"
+                    },
+                    "enable_features": [
+                        "CobaltFlushStorageOnFreeze",
+                        "CobaltFreezeOnBackground"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltGpuDiscardableCacheLimitStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Experiment16Mb",
+                    "params": {
+                        "CobaltGpuDiscardableCacheLimit_mb": "16"
+                    },
+                    "enable_features": [
+                        "CobaltGpuDiscardableCacheLimit"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltGpuShaderDiskCacheStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "params": {
+                        "CobaltGpuShaderDiskCache_size_kb": "2048"
+                    },
+                    "enable_features": [
+                        "CobaltGpuShaderDiskCache"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltMaxOldSpaceSizeStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Experiment128MB",
+                    "params": {
+                        "max_old_space_size_mb": "128"
+                    },
+                    "enable_features": [
+                        "CobaltV8MaxOldSpaceSize"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltRemoveUiPlaneDuringFullscreenVideoLaunch": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltRemoveUiPlaneDuringFullscreenVideo"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltSkipSyncGpuChannelWhenHiddenStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltSkipSyncGpuChannelWhenHidden"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltSplashScreenStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "DisableSplashScreenTreatment",
+                    "enable_features": [
+                        "DisableSplashScreen"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltStabilityMetricsDeduplicationStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltStabilityMetricsDeduplication"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltStorageCleanupStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltStorageCleanup"
+                    ],
+                    "disable_features": [
+                        "DIPS"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltV8InitialOldSpaceSizeStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Experiment32MB",
+                    "params": {
+                        "initial_old_space_size_mb": "32"
+                    },
+                    "enable_features": [
+                        "CobaltV8InitialOldSpaceSize"
+                    ]
+                }
+            ]
+        }
+    ],
+    "CobaltV8MemorySaverOnMemoryPressureStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "CriticalOnly",
+                    "params": {
+                        "critical_only": "true"
+                    },
+                    "enable_features": [
+                        "CobaltV8MemorySaverOnMemoryPressure"
+                    ],
+                    "disable_features": [
+                        "CobaltV8OptimizeForSize"
+                    ]
+                }
+            ]
+        }
+    ],
+    "ContentLengthAwareMojoPipeSizingStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "CobaltContentLengthAwareMojoPipeSizing"
+                    ]
+                }
+            ]
+        }
+    ],
+    "EnableCobaltMemoryPressureEvaluatorStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Budget150MB",
+                    "params": {
+                        "budget_mb": "150"
+                    },
+                    "enable_features": [
+                        "EnableCobaltMemoryPressureEvaluator"
+                    ]
+                }
+            ]
+        }
+    ],
+    "EnableExoPlayerV2Study": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "name": "Treatment",
+                    "enable_features": [
+                        "EnableExoPlayer"
+                    ]
+                }
+            ]
+        }
+    ]
+}
