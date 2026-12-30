@@ -133,32 +133,12 @@ MediaCodecDecoder::CreateForVideo(
     MediaCodec::Factory& media_codec_factory,
     JobQueue* job_queue,
     Host* host,
-    SbMediaVideoCodec video_codec,
-    const Size& frame_size_hint,
-    const std::optional<Size>& max_frame_size,
-    int fps,
     const jni_zero::JavaRef<jobject>& j_output_surface,
-    SbDrmSystem drm_system,
-    const SbMediaColorMetadata* color_metadata,
-    bool require_software_codec,
-    bool is_high_bit_depth,
-    const FrameRenderedCB& frame_rendered_cb,
-    const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
-    std::optional<int> tunnel_mode_audio_session_id,
-    bool enable_frame_renderer_listener,
-    int max_video_input_size,
-    int64_t flush_delay_usec,
-    bool use_dual_threads,
-    const VideoExperimentalOptions& experimental_options) {
+    const VideoCodecConfig& config) {
   std::string error_message;
   auto decoder = std::make_unique<MediaCodecDecoder>(
       PassKey<MediaCodecDecoder>(), media_codec_factory, job_queue, host,
-      video_codec, frame_size_hint, max_frame_size, fps, j_output_surface,
-      drm_system, color_metadata, require_software_codec, is_high_bit_depth,
-      frame_rendered_cb, first_tunnel_frame_ready_cb,
-      tunnel_mode_audio_session_id, enable_frame_renderer_listener,
-      max_video_input_size, flush_delay_usec, use_dual_threads,
-      experimental_options, &error_message);
+      j_output_surface, config, &error_message);
   if (!decoder->media_codec_bridge_) {
     return Failure(error_message);
   }
@@ -213,41 +193,26 @@ MediaCodecDecoder::MediaCodecDecoder(
     MediaCodec::Factory& media_codec_factory,
     JobQueue* job_queue,
     Host* host,
-    SbMediaVideoCodec video_codec,
-    const Size& frame_size_hint,
-    const std::optional<Size>& max_frame_size,
-    int fps,
     const jni_zero::JavaRef<jobject>& j_output_surface,
-    SbDrmSystem drm_system,
-    const SbMediaColorMetadata* color_metadata,
-    bool require_software_codec,
-    bool is_high_bit_depth,
-    const FrameRenderedCB& frame_rendered_cb,
-    const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
-    std::optional<int> tunnel_mode_audio_session_id,
-    bool enable_frame_renderer_listener,
-    int max_video_input_size,
-    int64_t flush_delay_usec,
-    bool use_dual_threads,
-    const VideoExperimentalOptions& experimental_options,
+    const VideoCodecConfig& config,
     std::string* error_message)
     : JobOwner(job_queue),
       media_type_(kSbMediaTypeVideo),
       host_(host),
-      drm_system_(static_cast<DrmSystem*>(drm_system)),
-      frame_rendered_cb_(frame_rendered_cb),
-      first_tunnel_frame_ready_cb_(first_tunnel_frame_ready_cb),
-      tunnel_mode_enabled_(tunnel_mode_audio_session_id.has_value()),
-      flush_delay_usec_(flush_delay_usec),
+      drm_system_(static_cast<DrmSystem*>(config.drm_system)),
+      frame_rendered_cb_(config.frame_rendered_cb),
+      first_tunnel_frame_ready_cb_(config.first_tunnel_frame_ready_cb),
+      tunnel_mode_enabled_(config.tunnel_mode_audio_session_id.has_value()),
+      flush_delay_usec_(config.flush_delay_usec),
       video_decoder_poll_interval_us_(
           tunnel_mode_enabled_ ? kDefaultVideoDecoderTunnelPollIntervalUs
                                : kDefaultVideoDecoderPollIntervalUs),
-      use_dual_threads_(use_dual_threads),
+      use_dual_threads_(config.use_dual_threads),
       enable_trivial_optimizations_(
-          experimental_options.enable_trivial_optimizations),
+          config.experimental_options.enable_trivial_optimizations),
       enable_codec_thread_improvements_(
-          use_dual_threads &&
-          experimental_options.enable_codec_thread_improvements) {
+          config.use_dual_threads &&
+          config.experimental_options.enable_codec_thread_improvements) {
   SB_DCHECK(frame_rendered_cb_);
   SB_DCHECK(first_tunnel_frame_ready_cb_);
 
@@ -262,12 +227,14 @@ MediaCodecDecoder::MediaCodecDecoder(
   SB_DCHECK(!drm_system_ || j_media_crypto);
 
   auto media_codec_bridge = media_codec_factory.CreateVideoMediaCodec(
-      video_codec, frame_size_hint, fps, max_frame_size,
-      /*handler=*/this, j_output_surface, j_media_crypto, color_metadata,
-      {max_video_input_size, experimental_options.skip_video_frames_over_60_fps,
-       enable_frame_renderer_listener, require_secured_decoder,
-       require_software_codec, tunnel_mode_audio_session_id,
-       experimental_options.enable_ndk_video, is_high_bit_depth});
+      config.video_codec, config.frame_size_hint, config.fps,
+      config.max_frame_size,
+      /*handler=*/this, j_output_surface, j_media_crypto, config.color_metadata,
+      {config.max_video_input_size,
+       config.experimental_options.skip_video_frames_over_60_fps,
+       config.enable_frame_renderer_listener, require_secured_decoder,
+       config.require_software_codec, config.tunnel_mode_audio_session_id,
+       config.experimental_options.enable_ndk_video, config.is_high_bit_depth});
 
   if (media_codec_bridge) {
     media_codec_bridge_ = std::move(media_codec_bridge.value());

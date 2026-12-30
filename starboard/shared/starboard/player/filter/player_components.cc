@@ -76,71 +76,15 @@ class PlayerComponentsImpl : public PlayerComponents {
 }  // namespace
 
 PlayerComponents::Factory::CreationParameters::CreationParameters(
-    const AudioStreamInfo& audio_stream_info,
-    JobQueue* job_queue,
-    SbDrmSystem drm_system)
-    : audio_stream_info_(audio_stream_info),
-      experimental_features_(ExperimentalFeatures{}),
-      job_queue_(job_queue),
-      drm_system_(drm_system) {
-  SB_DCHECK_NE(audio_stream_info_.codec, kSbMediaAudioCodecNone);
-  SB_CHECK(job_queue_);
-}
-
-PlayerComponents::Factory::CreationParameters::CreationParameters(
-    const VideoStreamInfo& video_stream_info,
+    PlayerCreationContext creation_context,
     SbPlayer player,
-    SbPlayerOutputMode output_mode,
-    int max_video_input_size,
-    const ExperimentalFeatures& experimental_features,
-    void* surface_view,
-    SbDecodeTargetGraphicsContextProvider*
-        decode_target_graphics_context_provider,
-    JobQueue* job_queue,
-    SbDrmSystem drm_system)
-    : video_stream_info_(video_stream_info),
+    JobQueue* job_queue)
+    : creation_context_(std::move(creation_context)),
       player_(player),
-      output_mode_(output_mode),
-      max_video_input_size_(max_video_input_size),
-      experimental_features_(experimental_features),
-      surface_view_(surface_view),
-      decode_target_graphics_context_provider_(
-          decode_target_graphics_context_provider),
-      job_queue_(job_queue),
-      drm_system_(drm_system) {
-  SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-  SB_DCHECK(SbPlayerIsValid(player_));
-  SB_DCHECK_NE(output_mode_, kSbPlayerOutputModeInvalid);
-  SB_CHECK(job_queue_);
-}
-
-PlayerComponents::Factory::CreationParameters::CreationParameters(
-    const AudioStreamInfo& audio_stream_info,
-    const VideoStreamInfo& video_stream_info,
-    SbPlayer player,
-    SbPlayerOutputMode output_mode,
-    int max_video_input_size,
-    const ExperimentalFeatures& experimental_features,
-    void* surface_view,
-    SbDecodeTargetGraphicsContextProvider*
-        decode_target_graphics_context_provider,
-    JobQueue* job_queue,
-    SbDrmSystem drm_system,
-    const std::string& max_video_resolution)
-    : audio_stream_info_(audio_stream_info),
-      video_stream_info_(video_stream_info),
-      player_(player),
-      output_mode_(output_mode),
-      max_video_input_size_(max_video_input_size),
-      experimental_features_(experimental_features),
-      surface_view_(surface_view),
-      decode_target_graphics_context_provider_(
-          decode_target_graphics_context_provider),
-      job_queue_(job_queue),
-      drm_system_(drm_system),
-      max_video_resolution_(max_video_resolution) {
-  SB_DCHECK(audio_stream_info_.codec != kSbMediaAudioCodecNone ||
-            video_stream_info_.codec != kSbMediaVideoCodecNone);
+      job_queue_(job_queue) {
+  SB_DCHECK(
+      creation_context_.audio_stream_info.codec != kSbMediaAudioCodecNone ||
+      creation_context_.video_stream_info.codec != kSbMediaVideoCodecNone);
   SB_CHECK(job_queue_);
 }
 
@@ -205,11 +149,20 @@ PlayerComponents::Factory::CreateComponents(
         creation_parameters.audio_stream_info(), &max_cached_frames,
         &min_frames_per_append);
 
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    AudioRendererPcm::Options audio_options;
+    audio_options.allow_audio_writing_on_pause =
+        experimental_features.GetBool(kMediaAllowAudioWritingOnPause);
+    audio_options.skip_audio_resampling_on_unchanged_sample_rate =
+        experimental_features.GetBool(
+            kMediaSkipAudioResamplingOnUnchangedSampleRate);
+
     audio_renderer = std::make_unique<AudioRendererPcm>(
         creation_parameters.job_queue(), std::move(components.audio.decoder),
         std::move(components.audio.renderer_sink),
         creation_parameters.audio_stream_info(), max_cached_frames,
-        min_frames_per_append, creation_parameters.experimental_features());
+        min_frames_per_append, audio_options);
   }
 
   if (creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
@@ -226,11 +179,22 @@ PlayerComponents::Factory::CreateComponents(
       media_time_provider = media_time_provider_impl.get();
     }
 
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    VideoRendererImpl::Options video_options;
+    video_options.min_input_buffers =
+        experimental_features.Get(kMediaVideoRendererMinInputBuffers);
+    video_options.min_decoded_frames =
+        experimental_features.Get(kMediaVideoRendererMinDecodedFrames);
+    video_options.enable_video_renderer_vsp_adjustment =
+        experimental_features.GetBool(kMediaEnableVideoRendererVspAdjustment);
+    video_options.enable_trivial_optimizations =
+        experimental_features.GetBool(kMediaEnableTrivialOptimizations);
+
     video_renderer = std::make_unique<VideoRendererImpl>(
         creation_parameters.job_queue(), std::move(components.video.decoder),
         media_time_provider, std::move(components.video.render_algorithm),
-        std::move(components.video.renderer_sink),
-        creation_parameters.experimental_features());
+        std::move(components.video.renderer_sink), video_options);
   }
 
   SB_DCHECK(audio_renderer || video_renderer);

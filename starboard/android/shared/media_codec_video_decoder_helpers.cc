@@ -26,6 +26,14 @@
 
 namespace starboard {
 
+uint32_t GetAndroidVideoDecoderImprovementsFlags(
+    const ExperimentalFeatures& experimental_features) {
+  const int flags =
+      experimental_features.Get(kMediaAndroidVideoDecoderImprovements)
+          .value_or(0);
+  return flags > 0 ? static_cast<uint32_t>(flags) : 0u;
+}
+
 bool IsSoftwareDecoderRequired(const ExperimentalFeatures& features,
                                const std::string& max_video_capabilities) {
   if (features.GetBool(kMediaForceSoftwareVideoDecoder)) {

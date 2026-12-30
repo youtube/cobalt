@@ -28,7 +28,6 @@
 #include "starboard/common/log.h"
 #include "starboard/media.h"
 #include "starboard/shared/internal_only.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/media/media_util.h"
 #include "starboard/shared/starboard/player/decoded_audio_internal.h"
 #include "starboard/shared/starboard/player/filter/audio_decoder_internal.h"
@@ -57,6 +56,11 @@ class AudioRendererPcm : public AudioRenderer,
                          private AudioRendererSink::RenderCallback,
                          private JobQueue::JobOwner {
  public:
+  struct Options {
+    bool allow_audio_writing_on_pause = false;
+    bool skip_audio_resampling_on_unchanged_sample_rate = false;
+  };
+
   // |max_cached_frames| is a soft limit for the max audio frames this class can
   // cache so it can:
   // 1. Avoid using too much memory.
@@ -70,7 +74,7 @@ class AudioRendererPcm : public AudioRenderer,
                    const AudioStreamInfo& audio_stream_info,
                    int max_cached_frames,
                    int min_frames_per_append,
-                   const ExperimentalFeatures& experimental_features);
+                   const Options& options);
   ~AudioRendererPcm() override;
 
   void Initialize(const ErrorCB& error_cb,

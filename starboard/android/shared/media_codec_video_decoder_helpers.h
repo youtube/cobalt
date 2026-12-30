@@ -16,6 +16,7 @@
 #define STARBOARD_ANDROID_SHARED_MEDIA_CODEC_VIDEO_DECODER_HELPERS_H_
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,6 +32,9 @@ class ExperimentalFeatures;
 
 bool IsSoftwareDecoderRequired(const ExperimentalFeatures& features,
                                const std::string& max_video_capabilities);
+
+uint32_t GetAndroidVideoDecoderImprovementsFlags(
+    const ExperimentalFeatures& experimental_features);
 
 std::optional<Size> ParseMaxResolution(
     const std::string& max_video_capabilities,

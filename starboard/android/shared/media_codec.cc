@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_bridge.h"
 #include "starboard/android/shared/media_common.h"
@@ -55,7 +56,7 @@ bool CanUseNdkMediaCodec(
     return false;
   }
   // NDK AMediaCodec requires API level >= 28.
-  if (android_get_device_api_level() < 28) {
+  if (!DeviceQuirks::ForCurrentDevice().supports_ndk_media_codec) {
     return false;
   }
 
@@ -175,7 +176,7 @@ NonNullResult<std::unique_ptr<MediaCodec>> MediaCodec::CreateVideoMediaCodec(
 
 // static
 bool MediaCodec::IsFrameRenderedCallbackEnabled() {
-  return android_get_device_api_level() >= 34;
+  return DeviceQuirks::ForCurrentDevice().supports_frame_rendered_callback;
 }
 
 FrameSize::FrameSize() : FrameSize(Size(), /*has_crop_values=*/false) {}

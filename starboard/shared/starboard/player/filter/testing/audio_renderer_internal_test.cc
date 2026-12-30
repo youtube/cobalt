@@ -56,8 +56,7 @@ class AudioRendererTest : public ::testing::Test {
   // This function should be called in the fixture before any other functions
   // to set the desired format of the decoder.
   void ResetToFormat(SbMediaAudioSampleType sample_type,
-                     const ExperimentalFeatures& experimental_features =
-                         ExperimentalFeatures()) {
+                     const AudioRendererPcm::Options& options = {}) {
     audio_renderer_.reset(NULL);
     sample_type_ = sample_type;
     audio_renderer_sink_ = new ::testing::StrictMock<MockAudioRendererSink>;
@@ -118,7 +117,7 @@ class AudioRendererTest : public ::testing::Test {
         &job_queue_, std::unique_ptr<AudioDecoder>(audio_decoder_),
         std::unique_ptr<AudioRendererSink>(audio_renderer_sink_),
         GetDefaultAudioStreamInfo(), kMaxCachedFrames, kMaxFramesPerAppend,
-        experimental_features));
+        options));
     audio_renderer_->Initialize(
         std::bind(&AudioRendererTest::OnError, this),
         std::bind(&AudioRendererTest::OnPrerolled, this),
@@ -443,14 +442,11 @@ TEST_F(AudioRendererTest, SunnyDayWithInt16SamplesWithoutResampling) {
 
   // With the sample rate unchanged, the int16 samples are converted to float32
   // for the sink without going through the resampler.
-  ExperimentalFeatures::Map settings;
-  settings.emplace(
-      std::string(kMediaSkipAudioResamplingOnUnchangedSampleRate.key()),
-      int64_t{1});
+  AudioRendererPcm::Options options;
+  options.skip_audio_resampling_on_unchanged_sample_rate = true;
   // Resets |audio_renderer_sink_|, so all the gtest codes need to be below
   // this line.
-  ResetToFormat(kSbMediaAudioSampleTypeInt16Deprecated,
-                ExperimentalFeatures(std::move(settings)));
+  ResetToFormat(kSbMediaAudioSampleTypeInt16Deprecated, options);
 
   {
     ::testing::InSequence seq;

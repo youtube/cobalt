@@ -152,13 +152,16 @@ TEST_P(VideoDecoderTest, ThreeMoreDecoders) {
               video_components;
 
           for (int i = 0; i < kDecodersToCreate; ++i) {
+            PlayerCreationContext context;
+            context.video_stream_info =
+                CreateVideoStreamInfo(fixture_.dmp_reader().video_codec());
+            context.output_mode = output_mode;
+            context.decode_target_graphics_context_provider =
+                fake_graphics_context_provider_.decoder_target_provider();
+            context.platform_options.max_video_input_size =
+                max_video_input_size;
             PlayerComponents::Factory::CreationParameters creation_parameters(
-                CreateVideoStreamInfo(fixture_.dmp_reader().video_codec()),
-                &players[i], output_mode, max_video_input_size,
-                ExperimentalFeatures{},
-                /*surface_view=*/nullptr,
-                fake_graphics_context_provider_.decoder_target_provider(),
-                &job_queue_);
+                std::move(context), &players[i], &job_queue_);
             ASSERT_EQ(creation_parameters.max_video_input_size(),
                       max_video_input_size);
 

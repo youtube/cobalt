@@ -23,6 +23,7 @@ common_player_sources = [
   "//starboard/shared/starboard/player/job_thread.cc",
   "//starboard/shared/starboard/player/job_thread.h",
   "//starboard/shared/starboard/player/player_create.cc",
+  "//starboard/shared/starboard/player/player_creation_context.h",
   "//starboard/shared/starboard/player/player_destroy.cc",
   "//starboard/shared/starboard/player/player_get_audio_configuration.cc",
   "//starboard/shared/starboard/player/player_get_current_frame.cc",

@@ -23,6 +23,7 @@
 #include <utility>
 
 #include "starboard/android/shared/aaudio_loader.h"
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
@@ -134,7 +135,7 @@ void AaudioAudioSink::AAudioStreamDeleter::operator()(
   // for the callback thread, so callbacks may still run after requestStop()
   // and even after close() returns (crbug.com/1183255). Like Oboe's
   // sleepBeforeClose(), give them time to finish.
-  if (android_get_device_api_level() < __ANDROID_API_S__) {
+  if (DeviceQuirks::ForCurrentDevice().needs_aaudio_close_delay) {
     usleep(delay_before_close_us);
   }
   AAudio::Stream_Close(stream);
@@ -143,7 +144,7 @@ void AaudioAudioSink::AAudioStreamDeleter::operator()(
 // static
 bool AaudioAudioSink::IsSupported(SbMediaAudioSampleType sample_type) {
   return sample_type == kSbMediaAudioSampleTypeFloat32 &&
-         android_get_device_api_level() >= 28 && AAudio::Load();
+         DeviceQuirks::ForCurrentDevice().supports_aaudio && AAudio::Load();
 }
 
 // static

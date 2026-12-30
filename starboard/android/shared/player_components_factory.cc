@@ -15,6 +15,7 @@
 #include <android/api-level.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -27,10 +28,12 @@
 #include "starboard/android/shared/audio_renderer_passthrough.h"
 #include "starboard/android/shared/audio_renderer_sink_android.h"
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
 #include "starboard/android/shared/media_codec_video_decoder.h"
+#include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/mime_param.h"
 #include "starboard/common/check_op.h"
@@ -64,22 +67,10 @@ namespace {
 using features::FeatureList;
 using jni_zero::AttachCurrentThread;
 
-constexpr int kAndroidApiLevelU = 34;
-
-#if !BUILDFLAG(IS_STARBOARD)
-bool IsFeatureEnabledOrDefaultOnAndroidU(
-    const SbFeature& feature,
-    const ExperimentalFeatures& experimental_features,
-    const ExperimentalFeatureKey<bool>& experimental_feature_key) {
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
-         FeatureList::IsEnabled(feature) ||
-         experimental_features.GetBool(experimental_feature_key);
-}
-#endif
-
 bool ShouldEnableFlushDuringSeek(
     const ExperimentalFeatures& experimental_features,
-    SbDrmSystem drm_system) {
+    SbDrmSystem drm_system,
+    const DeviceQuirks& device_quirks) {
   // A secure codec can keep its surface connected while it releases, so a
   // codec recreated right away on the same surface fails to configure.
   if (SbDrmSystemIsValid(drm_system) &&
@@ -87,23 +78,24 @@ bool ShouldEnableFlushDuringSeek(
     return true;
   }
 #if !BUILDFLAG(IS_STARBOARD)
-  return IsFeatureEnabledOrDefaultOnAndroidU(
-      features::kForceFlushDecoderDuringReset, experimental_features,
-      kMediaEnableFlushDuringSeek);
+  return device_quirks.default_flush_during_seek ||
+         FeatureList::IsEnabled(features::kForceFlushDecoderDuringReset) ||
+         experimental_features.GetBool(kMediaEnableFlushDuringSeek);
 #else
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
+  return device_quirks.default_flush_during_seek ||
          experimental_features.GetBool(kMediaEnableFlushDuringSeek);
 #endif
 }
 
 bool ShouldEnableResetAudioDecoder(
-    const ExperimentalFeatures& experimental_features) {
+    const ExperimentalFeatures& experimental_features,
+    const DeviceQuirks& device_quirks) {
 #if !BUILDFLAG(IS_STARBOARD)
-  return IsFeatureEnabledOrDefaultOnAndroidU(features::kForceResetAudioDecoder,
-                                             experimental_features,
-                                             kMediaEnableResetAudioDecoder);
+  return device_quirks.default_reset_audio_decoder ||
+         FeatureList::IsEnabled(features::kForceResetAudioDecoder) ||
+         experimental_features.GetBool(kMediaEnableResetAudioDecoder);
 #else
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
+  return device_quirks.default_reset_audio_decoder ||
          experimental_features.GetBool(kMediaEnableResetAudioDecoder);
 #endif
 }
@@ -269,64 +261,20 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       return PlayerComponents::Factory::CreateComponents(creation_parameters);
     }
 
-    auto video_mime_params_result = ParseVideoMimeParams(creation_parameters);
-    if (!video_mime_params_result) {
-      return Failure(video_mime_params_result.error());
+    auto playback_config_result =
+        ResolvePlaybackConfig(creation_parameters, /*is_passthrough=*/true);
+    if (!playback_config_result) {
+      return Failure(playback_config_result.error());
     }
-    const VideoMimeParams video_mime_params = video_mime_params_result.value();
-
-    bool enable_flush_during_seek =
-        ShouldEnableFlushDuringSeek(experimental_features,
-                                    creation_parameters.drm_system()) ||
-        video_mime_params.enable_flush_during_seek;
-    SB_LOG_IF(INFO, enable_flush_during_seek)
-        << "`enable_flush_during_seek` is set to true, force flushing audio"
-        << " passthrough decoder during Reset().";
-
-    bool enable_tunnel_mode = false;
-    // The audio codec is always e/ac3 here, so only the video codec is checked.
-    if (creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
-#if !BUILDFLAG(IS_STARBOARD)
-      const bool force_tunnel_mode =
-          FeatureList::IsEnabled(features::kForceTunnelMode);
-#else
-      const bool force_tunnel_mode = false;
-#endif
-      enable_tunnel_mode = force_tunnel_mode || video_mime_params.tunnel_mode;
-      SB_LOG(INFO) << "Tunnel mode is "
-                   << (enable_tunnel_mode ? "enabled." : "disabled.");
-    } else {
-      SB_LOG(INFO) << "Tunnel mode requires both an audio and video stream. "
-                   << "Audio codec: "
-                   << GetMediaAudioCodecName(creation_parameters.audio_codec())
-                   << ", Video codec: "
-                   << GetMediaVideoCodecName(creation_parameters.video_codec())
-                   << ". Tunnel mode is disabled.";
-    }
-
-    std::optional<TunnelModeConfig> tunnel_mode_config;
-    if (enable_tunnel_mode) {
-      tunnel_mode_config = CreateTunnelModeConfig(creation_parameters);
-      if (!tunnel_mode_config) {
-        return Failure("Tunnel mode is enabled but not supported.");
-      }
-      SB_LOG(INFO) << "Creating passthrough components in tunnel mode with "
-                   << "audio session id "
-                   << tunnel_mode_config->audio_session_id << '.';
-    } else {
-      SB_LOG(INFO) << "Creating passthrough components in non-tunnel mode.";
-    }
-
-    const std::optional<int> tunnel_mode_audio_session_id =
-        tunnel_mode_config
-            ? std::make_optional(tunnel_mode_config->audio_session_id)
-            : std::nullopt;
+    const ResolvedPlaybackConfig& playback_config =
+        playback_config_result.value();
 
     auto audio_renderer = AudioRendererPassthrough::Create(
         creation_parameters.job_queue(),
         creation_parameters.audio_stream_info(),
-        creation_parameters.drm_system(), enable_flush_during_seek,
-        tunnel_mode_audio_session_id);
+        creation_parameters.drm_system(),
+        playback_config.enable_flush_during_seek,
+        playback_config.tunnel_mode_audio_session_id);
     if (!audio_renderer) {
       return Failure("Failed to create audio renderer.");
     }
@@ -340,19 +288,30 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
     std::unique_ptr<VideoRenderer> video_renderer;
     if (creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
-      auto video_decoder =
-          CreateVideoDecoder(creation_parameters, tunnel_mode_config,
-                             max_video_input_size, enable_flush_during_seek);
+      auto video_decoder = CreateVideoDecoder(
+          creation_parameters, playback_config.tunnel_mode_config,
+          max_video_input_size, playback_config.enable_flush_during_seek);
       if (video_decoder) {
         auto video_decoder_impl = std::move(video_decoder.value());
         auto video_render_algorithm = video_decoder_impl->GetRenderAlgorithm();
         auto video_renderer_sink = video_decoder_impl->GetSink();
         auto media_time_provider = audio_renderer.value().get();
 
+        VideoRendererImpl::Options video_renderer_options;
+        video_renderer_options.min_input_buffers =
+            experimental_features.Get(kMediaVideoRendererMinInputBuffers);
+        video_renderer_options.min_decoded_frames =
+            experimental_features.Get(kMediaVideoRendererMinDecodedFrames);
+        video_renderer_options.enable_video_renderer_vsp_adjustment =
+            experimental_features.GetBool(
+                kMediaEnableVideoRendererVspAdjustment);
+        video_renderer_options.enable_trivial_optimizations =
+            experimental_features.GetBool(kMediaEnableTrivialOptimizations);
+
         video_renderer = std::make_unique<VideoRendererImpl>(
             creation_parameters.job_queue(), std::move(video_decoder_impl),
             media_time_provider, std::move(video_render_algorithm),
-            video_renderer_sink, creation_parameters.experimental_features());
+            video_renderer_sink, video_renderer_options);
       } else {
         return Failure("Failed to create video decoder: " +
                        video_decoder.error());
@@ -372,65 +331,29 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       return Failure("Invalid audio MIME: '" + audio_mime + "'");
     }
 
-    auto video_mime_params_result = ParseVideoMimeParams(creation_parameters);
-    if (!video_mime_params_result) {
-      return Failure(video_mime_params_result.error());
+    auto playback_config_result =
+        ResolvePlaybackConfig(creation_parameters, /*is_passthrough=*/false);
+    if (!playback_config_result) {
+      return Failure(playback_config_result.error());
     }
-    const VideoMimeParams video_mime_params = video_mime_params_result.value();
-
-    bool enable_tunnel_mode = false;
-    if (creation_parameters.audio_codec() != kSbMediaAudioCodecNone &&
-        creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
-#if !BUILDFLAG(IS_STARBOARD)
-      const bool force_tunnel_mode =
-          FeatureList::IsEnabled(features::kForceTunnelMode);
-#else
-      const bool force_tunnel_mode = false;
-#endif
-      enable_tunnel_mode = force_tunnel_mode || video_mime_params.tunnel_mode;
-      SB_LOG(INFO) << "Tunnel mode is "
-                   << (enable_tunnel_mode ? "enabled." : "disabled.");
-    } else {
-      SB_LOG(INFO) << "Tunnel mode requires both an audio and video stream. "
-                   << "Audio codec: "
-                   << GetMediaAudioCodecName(creation_parameters.audio_codec())
-                   << ", Video codec: "
-                   << GetMediaVideoCodecName(creation_parameters.video_codec())
-                   << ". Tunnel mode is disabled.";
-    }
-
-    std::optional<TunnelModeConfig> tunnel_mode_config;
-    if (enable_tunnel_mode) {
-      tunnel_mode_config = CreateTunnelModeConfig(creation_parameters);
-      if (!tunnel_mode_config) {
-        return Failure("Tunnel mode is enabled but not supported.");
-      }
-      SB_LOG(INFO) << "Create tunnel mode pipeline with audio session id "
-                   << tunnel_mode_config->audio_session_id << '.';
-    } else {
-      SB_LOG(INFO) << "Create non-tunnel mode pipeline.";
-    }
-
-    const std::optional<int> tunnel_mode_audio_session_id =
-        tunnel_mode_config
-            ? std::make_optional(tunnel_mode_config->audio_session_id)
-            : std::nullopt;
+    const ResolvedPlaybackConfig& playback_config =
+        playback_config_result.value();
+    const VideoMimeParams& video_mime_params =
+        playback_config.video_mime_params;
+    const auto& tunnel_mode_config = playback_config.tunnel_mode_config;
+    const auto& tunnel_mode_audio_session_id =
+        playback_config.tunnel_mode_audio_session_id;
+    const bool enable_flush_during_seek =
+        playback_config.enable_flush_during_seek;
 
     const auto& experimental_features =
         creation_parameters.experimental_features();
+    const DeviceQuirks device_quirks = DeviceQuirks::ForCurrentDevice();
     bool enable_reset_audio_decoder =
-        ShouldEnableResetAudioDecoder(experimental_features) ||
+        ShouldEnableResetAudioDecoder(experimental_features, device_quirks) ||
         video_mime_params.enable_reset_audio_decoder;
     SB_LOG_IF(INFO, enable_reset_audio_decoder)
         << "`enable_reset_audio_decoder` is set to true, force resetting"
-        << " audio decoder during Reset().";
-
-    bool enable_flush_during_seek =
-        ShouldEnableFlushDuringSeek(experimental_features,
-                                    creation_parameters.drm_system()) ||
-        video_mime_params.enable_flush_during_seek;
-    SB_LOG_IF(INFO, enable_flush_during_seek)
-        << "`enable_flush_during_seek` is set to true, force flushing"
         << " audio decoder during Reset().";
 
 #if !BUILDFLAG(IS_STARBOARD)
@@ -552,10 +475,132 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     return components;
   }
 
+  // Playback options that the web app can set as video MIME parameters.
+  struct VideoMimeParams {
+    bool tunnel_mode = false;
+    bool enable_flush_during_seek = false;
+    bool enable_reset_audio_decoder = false;
+  };
+
   struct TunnelModeConfig {
     int audio_session_id = -1;
     bool force_secure_pipeline = false;
   };
+
+  struct ResolvedPlaybackConfig {
+    VideoMimeParams video_mime_params;
+    bool enable_flush_during_seek = false;
+    std::optional<TunnelModeConfig> tunnel_mode_config;
+    std::optional<int> tunnel_mode_audio_session_id;
+  };
+
+  Result<ResolvedPlaybackConfig> ResolvePlaybackConfig(
+      const CreationParameters& creation_parameters,
+      bool is_passthrough) {
+    auto video_mime_params_result = ParseVideoMimeParams(creation_parameters);
+    if (!video_mime_params_result) {
+      return Failure(video_mime_params_result.error());
+    }
+
+    ResolvedPlaybackConfig config;
+    config.video_mime_params = video_mime_params_result.value();
+
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    const DeviceQuirks device_quirks = DeviceQuirks::ForCurrentDevice();
+    config.enable_flush_during_seek =
+        ShouldEnableFlushDuringSeek(experimental_features,
+                                    creation_parameters.drm_system(),
+                                    device_quirks) ||
+        config.video_mime_params.enable_flush_during_seek;
+    SB_LOG_IF(INFO, config.enable_flush_during_seek)
+        << "`enable_flush_during_seek` is set to true, force flushing audio"
+        << (is_passthrough ? " passthrough" : "") << " decoder during Reset().";
+
+    bool enable_tunnel_mode = false;
+    if (creation_parameters.audio_codec() != kSbMediaAudioCodecNone &&
+        creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
+#if !BUILDFLAG(IS_STARBOARD)
+      const bool force_tunnel_mode =
+          FeatureList::IsEnabled(features::kForceTunnelMode);
+#else
+      const bool force_tunnel_mode = false;
+#endif
+      enable_tunnel_mode =
+          force_tunnel_mode || config.video_mime_params.tunnel_mode;
+      SB_LOG(INFO) << "Tunnel mode is "
+                   << (enable_tunnel_mode ? "enabled." : "disabled.");
+    } else {
+      SB_LOG(INFO) << "Tunnel mode requires both an audio and video stream. "
+                   << "Audio codec: "
+                   << GetMediaAudioCodecName(creation_parameters.audio_codec())
+                   << ", Video codec: "
+                   << GetMediaVideoCodecName(creation_parameters.video_codec())
+                   << ". Tunnel mode is disabled.";
+    }
+
+    if (enable_tunnel_mode) {
+      config.tunnel_mode_config = CreateTunnelModeConfig(creation_parameters);
+      if (!config.tunnel_mode_config) {
+        return Failure("Tunnel mode is enabled but not supported.");
+      }
+      config.tunnel_mode_audio_session_id =
+          config.tunnel_mode_config->audio_session_id;
+      SB_LOG(INFO) << (is_passthrough
+                           ? "Creating passthrough components in tunnel mode "
+                             "with audio session id "
+                           : "Create tunnel mode pipeline with audio session "
+                             "id ")
+                   << *config.tunnel_mode_audio_session_id << '.';
+    } else {
+      SB_LOG(INFO) << (is_passthrough
+                           ? "Creating passthrough components in non-tunnel "
+                             "mode."
+                           : "Create non-tunnel mode pipeline.");
+    }
+
+    return config;
+  }
+
+  MediaCodecVideoDecoder::Options BuildVideoDecoderOptions(
+      const ExperimentalFeatures& experimental_features,
+      const std::string& max_video_capabilities) const {
+    MediaCodecVideoDecoder::Options options;
+    options.require_software_codec = IsSoftwareDecoderRequired(
+        experimental_features, max_video_capabilities);
+    options.skip_flush_on_decoder_teardown =
+        experimental_features.GetBool(kMediaSkipFlushOnDecoderTeardown);
+    options.skip_video_frames_over_60_fps =
+        experimental_features.GetBool(kMediaSkipVideoFramesOver60Fps);
+    options.ignore_stale_rendered_frames_after_seek =
+        experimental_features.GetBool(kMediaIgnoreStaleRenderedFramesAfterSeek);
+    options.initialize_video_codec_with_color_metadata =
+        experimental_features.GetBool(
+            kMediaInitializeVideoCodecWithColorMetadata);
+    options.start_preroll_deadline_at_codec_creation =
+        experimental_features.GetBool(
+            kMediaStartPrerollDeadlineAtCodecCreation);
+    options.enable_trivial_optimizations =
+        experimental_features.GetBool(kMediaEnableTrivialOptimizations);
+    options.enable_codec_thread_improvements =
+        experimental_features.GetBool(kMediaEnableCodecThreadImprovements);
+    options.enable_ndk_video = experimental_features.GetBool(kMediaNdkVideo);
+    options.decoder_improvements_flags =
+        GetAndroidVideoDecoderImprovementsFlags(experimental_features);
+    options.initial_number_of_preroll_frames =
+        experimental_features.Get(kMediaVideoDecoderInitialPrerollCount)
+            .value_or(MediaCodecVideoDecoder::Options::
+                          kDefaultInitialPrerollFrameCount);
+    options.max_codec_creation_retries = std::max(
+        0, experimental_features.Get(kMediaVideoCodecCreationRetryCount)
+               .value_or(0));
+    options.codec_creation_retry_base_delay_us =
+        std::max(0,
+                 experimental_features.Get(kMediaVideoCodecCreationRetryDelayMs)
+                     .value_or(0)) *
+        1'000LL;
+    return options;
+  }
 
   NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateVideoDecoder(
       const CreationParameters& creation_parameters,
@@ -565,8 +610,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     auto experimental_features = creation_parameters.experimental_features();
 
 #if !BUILDFLAG(IS_STARBOARD)
-    int64_t flush_delay_usec = features::kFlushDelayUsec.Get();
-    int64_t reset_delay_usec = features::kResetDelayUsec.Get();
+    const bool apply_pre_android_u_delays =
+        DeviceQuirks::ForCurrentDevice().apply_pre_android_u_reset_flush_delays;
+    int64_t flush_delay_usec =
+        apply_pre_android_u_delays ? features::kFlushDelayUsec.Get() : 0;
+    int64_t reset_delay_usec =
+        apply_pre_android_u_delays ? features::kResetDelayUsec.Get() : 0;
 #else
     int64_t flush_delay_usec = 0;
     int64_t reset_delay_usec = 0;
@@ -604,7 +653,9 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
          creation_parameters.max_video_resolution()},
         decoder_tunnel_mode_config,
         {max_video_input_size, enable_flush_during_seek, use_dual_threads,
-         experimental_features},
+         BuildVideoDecoderOptions(
+             experimental_features,
+             creation_parameters.max_video_capabilities())},
         {reset_delay_usec, flush_delay_usec});
   }
 
@@ -618,10 +669,11 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         creation_parameters.audio_codec() == kSbMediaAudioCodecEac3;
 
     if (is_passthrough) {
-      if (android_get_device_api_level() < kAndroidApiLevelU) {
+      if (!DeviceQuirks::ForCurrentDevice().supports_tunneled_passthrough) {
         SB_LOG(INFO) << "Disable tunnel mode because passthrough under tunnel "
                         "mode requires Android API level "
-                     << kAndroidApiLevelU << " or later, current API level is "
+                     << DeviceQuirks::kApiLevelU
+                     << " or later, current API level is "
                      << android_get_device_api_level() << ".";
         return false;
       }
@@ -698,13 +750,6 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
   }
 
  private:
-  // Playback options that the web app can set as video MIME parameters.
-  struct VideoMimeParams {
-    bool tunnel_mode = false;
-    bool enable_flush_during_seek = false;
-    bool enable_reset_audio_decoder = false;
-  };
-
   // Returns the default params when there is no video, and a failure when the
   // video MIME or any of the params is invalid.
   static Result<VideoMimeParams> ParseVideoMimeParams(

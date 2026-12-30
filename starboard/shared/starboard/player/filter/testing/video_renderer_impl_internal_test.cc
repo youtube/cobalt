@@ -27,7 +27,6 @@
 #include "starboard/common/time.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/player/filter/media_time_provider.h"
 #include "starboard/shared/starboard/player/filter/mock_video_decoder.h"
 #include "starboard/shared/starboard/player/filter/testing/test_util.h"
@@ -79,17 +78,15 @@ class FakeVideoRenderAlgorithm : public VideoRenderAlgorithm {
   int GetDroppedFrames() override { return 0; }
 };
 
-// Returns experimental features that make the renderer complete preroll once
+// Returns renderer options that make the renderer complete preroll once
 // |min_input_buffers| inputs are written and |min_decoded_frames| frames are
 // decoded, instead of using VideoDecoder::GetPrerollFrameCount().
-ExperimentalFeatures CreateMinPrerollFeatures(int min_input_buffers,
-                                              int min_decoded_frames) {
-  ExperimentalFeatures::Map settings;
-  settings.emplace(std::string(kMediaVideoRendererMinInputBuffers.key()),
-                   int64_t{min_input_buffers});
-  settings.emplace(std::string(kMediaVideoRendererMinDecodedFrames.key()),
-                   int64_t{min_decoded_frames});
-  return ExperimentalFeatures(std::move(settings));
+VideoRendererImpl::Options CreateMinPrerollFeatures(int min_input_buffers,
+                                                    int min_decoded_frames) {
+  VideoRendererImpl::Options options;
+  options.min_input_buffers = min_input_buffers;
+  options.min_decoded_frames = min_decoded_frames;
+  return options;
 }
 
 class VideoRendererImplTest : public ::testing::Test {
@@ -98,7 +95,7 @@ class VideoRendererImplTest : public ::testing::Test {
   // frames. When |preroll_timeout_us| is set, the preroll deadline of the
   // decoder is |preroll_timeout_us| after it's queried, i.e. after each seek.
   // Otherwise, the decoder has no preroll deadline.
-  void CreateRenderer(const ExperimentalFeatures& experimental_features,
+  void CreateRenderer(const VideoRendererImpl::Options& options,
                       size_t preroll_frame_count,
                       std::optional<int64_t> preroll_timeout_us) {
     auto decoder = std::make_unique<NiceMock<MockVideoDecoder>>();
@@ -121,7 +118,7 @@ class VideoRendererImplTest : public ::testing::Test {
     renderer_ = std::make_unique<VideoRendererImpl>(
         &job_queue_, std::move(decoder), &media_time_provider_,
         std::make_unique<FakeVideoRenderAlgorithm>(), /*sink=*/nullptr,
-        experimental_features);
+        options);
     renderer_->Initialize(
         [](SbPlayerError error, const std::string& error_message) {
           ADD_FAILURE() << "Unexpected error: " << error_message;
@@ -210,7 +207,7 @@ TEST_F(VideoRendererImplTest, PrerollTimesOutWithoutEnoughDecodedFrames) {
 }
 
 TEST_F(VideoRendererImplTest, PrerollCompletesWithPrerollFrameCountByDefault) {
-  CreateRenderer(ExperimentalFeatures(), /*preroll_frame_count=*/1,
+  CreateRenderer(VideoRendererImpl::Options{}, /*preroll_frame_count=*/1,
                  /*preroll_timeout_us=*/std::nullopt);
   SeekAfterFirstInput(kSeekToTimeUs);
 

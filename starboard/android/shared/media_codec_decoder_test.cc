@@ -228,24 +228,22 @@ class MediaCodecDecoderVideoDualThreadsTest
       return false;
     }));
 
-    auto result = MediaCodecDecoder::CreateForVideo(
-        factory_, &job_queue_, &host_, kSbMediaVideoCodecH264, Size(1920, 1080),
-        /*max_frame_size=*/std::nullopt, /*fps=*/0,
-        jni_zero::JavaRef<jobject>(), kSbDrmSystemInvalid,
-        /*color_metadata=*/nullptr, /*require_software_codec=*/false,
-        /*is_high_bit_depth=*/false,
-        /*frame_rendered_cb=*/[](int64_t) {},
-        /*first_tunnel_frame_ready_cb=*/[]() {},
-        /*tunnel_mode_audio_session_id=*/std::nullopt,
-        /*enable_frame_renderer_listener=*/false,
-        /*max_video_input_size=*/0, /*flush_delay_usec=*/0,
-        /*use_dual_threads=*/true,
+    MediaCodecDecoder::VideoCodecConfig codec_config;
+    codec_config.video_codec = kSbMediaVideoCodecH264;
+    codec_config.frame_size_hint = Size(1920, 1080);
+    codec_config.frame_rendered_cb = [](int64_t) {};
+    codec_config.first_tunnel_frame_ready_cb = []() {};
+    codec_config.use_dual_threads = true;
+    codec_config.experimental_options =
         MediaCodecDecoder::VideoExperimentalOptions{
             /*skip_video_frames_over_60_fps=*/false,
             /*enable_ndk_video=*/false,
             /*enable_trivial_optimizations=*/false,
             /*enable_codec_thread_improvements=*/
-            enable_codec_thread_improvements()});
+            enable_codec_thread_improvements()};
+    auto result = MediaCodecDecoder::CreateForVideo(
+        factory_, &job_queue_, &host_, jni_zero::JavaRef<jobject>(),
+        codec_config);
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
     codec_ = factory_.last_created_video_codec();
