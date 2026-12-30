@@ -22,6 +22,7 @@
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/core/dom/dom_exception.h"
+#include "third_party/blink/renderer/modules/cobalt/wasm/wasm_fetch_backend.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/v8_throw_exception.h"
 
@@ -64,7 +65,8 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env =
       cobalt::wasm::V8WasmEnv::Create(
           script_state->GetContext(),
-          context->GetTaskRunner(TaskType::kInternalDefault));
+          context->GetTaskRunner(TaskType::kInternalDefault),
+          std::make_unique<WasmFetchBackend>(*context));
   if (!env) {
     V8ThrowDOMException::Throw(
         isolate, DOMExceptionCode::kInvalidStateError,

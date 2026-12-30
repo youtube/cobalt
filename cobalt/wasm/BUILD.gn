@@ -25,6 +25,7 @@ assert(use_starboard_media, "This file is only for use_starboard_media builds")
 # host glue.
 source_set("host") {
   sources = [
+    "host/common/error_message.h",
     "host/common/starboard_conversions.cc",
     "host/common/starboard_conversions.h",
     "host/core/guest.h",
@@ -46,6 +47,10 @@ source_set("host") {
     "host/media/player_host.cc",
     "host/media/player_registry.cc",
     "host/media/player_registry.h",
+    "host/network/fetch.cc",
+    "host/network/fetch.h",
+    "host/network/fetch_backend.h",
+    "host/network/fetch_host.cc",
     "host/system/system_host.cc",
     "host/system/timer.cc",
     "host/system/timer.h",

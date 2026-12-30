@@ -27,6 +27,8 @@
 
 #include <stdint.h>
 
+#include <array>
+
 namespace cobalt::wasm {
 
 inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MAJOR = 0;
@@ -40,6 +42,15 @@ using CobaltRuntimeHandle = uint32_t;
 
 // Sentinel value representing no resource.
 inline constexpr uint32_t COBALT_RUNTIME_INVALID_HANDLE = 0;
+
+// Size in bytes of an ErrorMessage, including its terminating 0 byte.
+inline constexpr uint32_t COBALT_RUNTIME_ERROR_MESSAGE_SIZE = 256;
+
+// Why an import failed, as the host writes it: UTF-8 text that ends with a 0
+// byte, cut to fit. The host writes it only when the import fails and it has a
+// reason: otherwise the array stays as the guest passed it. For investigation
+// and logs only: the text is not stable.
+using CobaltRuntimeErrorMessage = std::array<uint8_t, 256>;
 
 }  // namespace cobalt::wasm
 

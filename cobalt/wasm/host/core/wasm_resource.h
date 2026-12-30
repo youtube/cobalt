@@ -26,6 +26,7 @@ enum class WasmResourceType : uint16_t {
   kDrmSystem = 2,
   kBufferStore = 3,
   kPlayer = 4,
+  kFetch = 5,
 };
 
 // Base class for host objects owned by a WasmEnv and referenced from the guest
