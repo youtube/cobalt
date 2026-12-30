@@ -14,6 +14,7 @@
 
 #include "cobalt/browser/h5vcc_platform_service/platform_service_impl.h"
 
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -44,6 +45,22 @@ constexpr uint64_t kMaxMessageLength =
     kCobaltExtensionPlatformServiceMaxMessageLength;
 
 const CobaltExtensionPlatformServiceApi* g_api_for_testing = nullptr;
+
+const CobaltExtensionPlatformServiceApi* ValidatePlatformServiceApi(
+    const CobaltExtensionPlatformServiceApi* api) {
+  if (!api) {
+    return nullptr;
+  }
+  if (!api->name ||
+      std::strcmp(api->name, kCobaltExtensionPlatformServiceName) != 0 ||
+      api->version < 1 || !api->Has || !api->Open || !api->Close ||
+      !api->Send) {
+    LOG(WARNING) << "The platform service extension is invalid or incomplete "
+                 << "on this platform";
+    return nullptr;
+  }
+  return api;
+}
 
 void RecordOpenMetrics(bool success, base::TimeDelta duration) {
   base::UmaHistogramBoolean("Cobalt.PlatformService.Open.Success", success);
@@ -118,7 +135,7 @@ class DocumentPlatformService
 const CobaltExtensionPlatformServiceApi*
 PlatformServiceImpl::GetPlatformServiceApi() {
   if (g_api_for_testing) {
-    return g_api_for_testing;
+    return ValidatePlatformServiceApi(g_api_for_testing);
   }
   static const CobaltExtensionPlatformServiceApi* s_api = []() {
     auto api = static_cast<const CobaltExtensionPlatformServiceApi*>(
@@ -126,8 +143,9 @@ PlatformServiceImpl::GetPlatformServiceApi() {
     if (!api) {
       LOG(WARNING) << "The platform service extension is not implemented on "
                    << "this platform";
+      return static_cast<const CobaltExtensionPlatformServiceApi*>(nullptr);
     }
-    return api;
+    return ValidatePlatformServiceApi(api);
   }();
   return s_api;
 }
@@ -222,8 +240,11 @@ PlatformServiceImpl::~PlatformServiceImpl() {
 
   if (CobaltExtensionPlatformServiceIsValid(platform_service_)) {
     const CobaltExtensionPlatformServiceApi* api = GetPlatformServiceApi();
-    if (api && api->Close) {
+    if (api) {
       CallPlatformServiceClose(api, platform_service_);
+    } else {
+      LOG(ERROR) << "Cannot close Starboard service " << service_name_
+                 << ": platform service Close() is unavailable";
     }
   }
 }
@@ -232,7 +253,7 @@ bool PlatformServiceImpl::OpenStarboardService() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const base::ElapsedTimer timer;
   const CobaltExtensionPlatformServiceApi* api = GetPlatformServiceApi();
-  if (!api || !api->Open) {
+  if (!api) {
     LOG(WARNING) << "The platform service extension is not implemented on this "
                  << "platform";
     RecordOpenMetrics(false, timer.Elapsed());
@@ -269,7 +290,7 @@ void PlatformServiceImpl::Send(base::span<const uint8_t> data,
   }
 
   const CobaltExtensionPlatformServiceApi* api = GetPlatformServiceApi();
-  if (!api || !api->Send) {
+  if (!api) {
     LOG(WARNING) << "The platform service extension is not implemented on this "
                  << "platform";
     RecordSendMetrics(PlatformServiceSendStatus::kExtensionNotImplemented,

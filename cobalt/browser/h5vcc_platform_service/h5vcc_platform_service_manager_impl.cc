@@ -63,7 +63,7 @@ bool HasPlatformService(const std::string& service_name) {
   const base::ElapsedTimer timer;
   const CobaltExtensionPlatformServiceApi* platform_service_extension =
       PlatformServiceImpl::GetPlatformServiceApi();
-  if (!platform_service_extension || !platform_service_extension->Has) {
+  if (!platform_service_extension) {
     LOG(WARNING) << "The platform service extension is not implemented on this "
                  << "platform";
     base::UmaHistogramMicrosecondsTimes("Cobalt.PlatformService.Has.DurationUs",

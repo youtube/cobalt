@@ -1766,6 +1766,150 @@ TEST_F(CobaltPlatformServiceBinderTest,
   close_loop.Run();
 }
 
+// Verifies that when a platform exposes a partial Starboard platform service
+// extension with null function pointers, web app calls to Has(), Open(),
+// Send(), and page teardown degrade safely without crashing.
+TEST_F(CobaltPlatformServiceBinderTest, HandlesNullExtensionFunctionPointers) {
+  // Run on the UI thread so SetPlatformServiceApiForTesting() does not race
+  // with GetPlatformServiceApi() on the dedicated service thread.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kCobaltPlatformServicesOffUiThread);
+  base::HistogramTester histogram_tester;
+  auto manager = BindManager();
+
+  static constexpr CobaltExtensionPlatformServiceApi kNullHasApi = {
+      kCobaltExtensionPlatformServiceName,
+      1,
+      /*Has=*/nullptr,
+      &FakeOpen,
+      &FakeClose,
+      &FakeSend,
+  };
+  static constexpr CobaltExtensionPlatformServiceApi kNullOpenApi = {
+      kCobaltExtensionPlatformServiceName,
+      1,
+      &FakeHas,
+      /*Open=*/nullptr,
+      &FakeClose,
+      &FakeSend,
+  };
+  static constexpr CobaltExtensionPlatformServiceApi kNullCloseApi = {
+      kCobaltExtensionPlatformServiceName,
+      1,
+      &FakeHas,
+      &FakeOpen,
+      /*Close=*/nullptr,
+      &FakeSend,
+  };
+  static constexpr CobaltExtensionPlatformServiceApi kNullSendApi = {
+      kCobaltExtensionPlatformServiceName,
+      1,
+      &FakeHas,
+      &FakeOpen,
+      &FakeClose,
+      /*Send=*/nullptr,
+  };
+
+  static constexpr CobaltExtensionPlatformServiceApi kNullNameApi = {
+      /*name=*/nullptr, 1, &FakeHas, &FakeOpen, &FakeClose, &FakeSend,
+  };
+  static constexpr CobaltExtensionPlatformServiceApi kWrongNameApi = {
+      "dev.cobalt.extension.Other",
+      1,
+      &FakeHas,
+      &FakeOpen,
+      &FakeClose,
+      &FakeSend,
+  };
+  static constexpr CobaltExtensionPlatformServiceApi kZeroVersionApi = {
+      kCobaltExtensionPlatformServiceName,
+      /*version=*/0,
+      &FakeHas,
+      &FakeOpen,
+      &FakeClose,
+      &FakeSend,
+  };
+
+  // 1. Any invalid or partial extension table (missing/mismatched name,
+  // version 0, or null Has, Open, Close, or Send) is rejected upfront:
+  // Has() returns false and Open() disconnects the pipe.
+  const CobaltExtensionPlatformServiceApi* kInvalidApis[] = {
+      &kNullHasApi,  &kNullOpenApi,  &kNullCloseApi,   &kNullSendApi,
+      &kNullNameApi, &kWrongNameApi, &kZeroVersionApi,
+  };
+  for (const auto* partial_api : kInvalidApis) {
+    h5vcc_platform_service::PlatformServiceImpl::
+        SetPlatformServiceApiForTesting(partial_api);
+
+    bool exists = true;
+    base::RunLoop has_loop;
+    manager->Has("test.Service", base::BindLambdaForTesting([&](bool result) {
+                   exists = result;
+                   has_loop.Quit();
+                 }));
+    has_loop.Run();
+    EXPECT_FALSE(exists);
+
+    TestPlatformServiceObserver observer_impl{base::DoNothing()};
+    mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+        observer_receiver(&observer_impl);
+    mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+    auto service_receiver = service.BindNewPipeAndPassReceiver();
+    base::RunLoop disconnect_loop;
+    service.set_disconnect_handler(disconnect_loop.QuitClosure());
+
+    base::RunLoop open_loop;
+    manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                  std::move(service_receiver), open_loop.QuitClosure());
+    open_loop.Run();
+    disconnect_loop.Run();
+    EXPECT_FALSE(service.is_connected());
+  }
+  histogram_tester.ExpectTotalCount("Cobalt.PlatformService.Has.DurationUs", 7);
+  histogram_tester.ExpectUniqueSample("Cobalt.PlatformService.Open.Success",
+                                      false, 7);
+
+  // 2. If the extension becomes unavailable after Open(), Send() returns an
+  // error and teardown skips Close() without crashing.
+  h5vcc_platform_service::PlatformServiceImpl::SetPlatformServiceApiForTesting(
+      &kFakeApi);
+  TestPlatformServiceObserver observer_impl{base::DoNothing()};
+  mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+      observer_receiver(&observer_impl);
+  mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+  base::RunLoop open_loop;
+  manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                service.BindNewPipeAndPassReceiver(), open_loop.QuitClosure());
+  open_loop.Run();
+  EXPECT_TRUE(service.is_connected());
+
+  h5vcc_platform_service::PlatformServiceImpl::SetPlatformServiceApiForTesting(
+      &kNullSendApi);
+  base::RunLoop send_loop;
+  service->Send(std::vector<uint8_t>{1},
+                base::BindLambdaForTesting(
+                    [&](std::optional<mojo_base::BigBuffer> response,
+                        const std::optional<std::string>& error) {
+                      EXPECT_FALSE(response.has_value());
+                      EXPECT_EQ(error, std::optional<std::string>(
+                                           "Platform service extension not "
+                                           "implemented"));
+                      send_loop.Quit();
+                    }));
+  send_loop.Run();
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.PlatformService.Send.Status",
+      h5vcc_platform_service::PlatformServiceSendStatus::
+          kExtensionNotImplemented,
+      1);
+
+  h5vcc_platform_service::PlatformServiceImpl::SetPlatformServiceApiForTesting(
+      &kNullCloseApi);
+  web_contents_.reset();
+  EXPECT_FALSE(state_.close_on_ui_thread);
+}
+
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
   // Default: no proxy switches leaves NetworkContextParams unchanged.
