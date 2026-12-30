@@ -1,5 +1,5 @@
 {
-  "comment": "TODO(b/399743678): Re-enable once we commit to SW or HW rendering for tests.",
+  "comment": "Rendering tests: TODO(b/399743678): Re-enable once we commit to SW or HW rendering for tests. BrowserControls*SnapAnimation* tests: disabled due to a flaky crash where base::ScopedMockClockOverride's non-thread-safe global TimeTicks override races with ThreadPool worker thread startup (b/501391526, crbug/555766816).",
   "failing_tests": [
     "*BackdropFilter*",
     "*ImageTransferCacheEntryTest*",
@@ -54,6 +54,9 @@
     "SoftwareImageDecodeCacheTest.HdrDecode*",
     "SoftwareTextureLayer*",
     "SoftwareTileResourceFreedIfLostWhileExported.*",
-    "UIResource*"
+    "UIResource*",
+    "BrowserControlsOffsetManagerSnapAnimationTest.*",
+    "BrowserControlsOffsetManagerScrollSpeedTest.*",
+    "BrowserControlsSnapAnimationControllerTest.*"
   ]
 }
