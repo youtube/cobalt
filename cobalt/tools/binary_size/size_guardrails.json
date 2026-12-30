@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "Severed GN targets enforced on Cobalt gold builds to prevent Chromium rebase regressions.",
+  "guardrails": [
+    {
+      "target": "//services/webnn:webnn_service",
+      "platforms": ["rdk", "android"],
+      "reason": "WebNN is unused on Cobalt (PR #14715)."
+    },
+    {
+      "target": "//third_party/tflite:tflite",
+      "platforms": ["rdk", "android"],
+      "reason": "TFLite / on-device model execution is unused on Cobalt (PR #14717)."
+    },
+    {
+      "target": "//third_party/perfetto/src/trace_processor:trace_processor",
+      "platforms": ["rdk", "android"],
+      "reason": "Perfetto trace_processor JSON export is gated off in gold builds (PR #14709)."
+    },
+    {
+      "target": "//third_party/rust/harfrust/*",
+      "platforms": ["rdk", "android"],
+      "reason": "Experimental off-by-default HarfRust shaper is excluded on Cobalt (PR #14754)."
+    },
+    {
+      "target": "//third_party/blink/renderer/modules/direct_sockets:direct_sockets",
+      "platforms": ["rdk"],
+      "reason": "Desktop-only Blink direct_sockets module is excluded on Cobalt (PR #14769)."
+    },
+    {
+      "target": "//third_party/blink/renderer/modules/smart_card:smart_card",
+      "platforms": ["rdk"],
+      "reason": "Desktop-only Blink smart_card module is excluded on Cobalt (PR #14769)."
+    },
+    {
+      "target": "//third_party/blink/renderer/modules/content_extraction:content_extraction",
+      "platforms": ["rdk", "android"],
+      "reason": "Blink content_extraction module is excluded on Cobalt (PR #14771)."
+    },
+    {
+      "target": "//components/performance_manager:performance_manager",
+      "platforms": ["rdk", "android"],
+      "reason": "content_shell-inherited PerformanceManager is unused on Cobalt (PR #14780)."
+    }
+  ],
+  "baselines": {
+    "evergreen-arm-hardfp-rdk": {
+      "artifacts": {
+        "libcobalt.lz4": 45289769,
+        "libcobalt.zst": 39281467,
+        "libcobalt.so": 74467620,
+        "cobalt_shell.pak": 354227,
+        "icudtl.dat": 7180432
+      },
+      "elf_sections": {
+        ".text": 63248314,
+        ".rodata": 7708032,
+        ".got": 234432,
+        ".rel.dyn": 1784888
+      }
+    }
+  }
+}
