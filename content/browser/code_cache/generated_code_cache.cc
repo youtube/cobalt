@@ -4,6 +4,7 @@
 
 #include "content/browser/code_cache/generated_code_cache.h"
 
+#include <algorithm>
 #include <iostream>
 #include <string_view>
 
@@ -485,6 +486,21 @@ void GeneratedCodeCache::WriteEntry(const GURL& url,
     // cache slots for heavy core bundles.
     constexpr size_t kMinBytecodeSize = 1024;
     if (data.size() < kMinBytecodeSize) {
+      return;
+    }
+  }
+  if (cache_type_ == CodeCacheType::kWebAssembly && max_size_bytes_ > 0 &&
+      base::FeatureList::IsEnabled(
+          features::kCobaltSkipOversizedWasmCodeCacheEntries)) {
+    // The backend evicts entries until the cache is 90% full, so a larger entry
+    // would be evicted too, right after the older version of the module.
+    int64_t max_entry_size = static_cast<int64_t>(max_size_bytes_) / 8 * 7;
+    // |backend_| is set by the time a module's code is stored, since the cache
+    // is searched for that code before the module is compiled.
+    if (backend_) {
+      max_entry_size = std::min(max_entry_size, backend_->MaxFileSize());
+    }
+    if (static_cast<int64_t>(data.size()) > max_entry_size) {
       return;
     }
   }

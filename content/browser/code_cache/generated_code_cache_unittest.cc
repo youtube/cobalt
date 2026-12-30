@@ -21,6 +21,8 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
+#include "base/time/time_override.h"
+#include "build/build_config.h"
 #include "content/common/features.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/common/content_client.h"
@@ -224,6 +226,120 @@ TEST_P(GeneratedCodeCacheTest, WriteEntry) {
   EXPECT_EQ(data, received_data_);
   EXPECT_EQ(response_time, received_response_time_);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// The parameter of the base class only selects how JavaScript is stored.
+class GeneratedCodeCacheOversizedWasmTest : public GeneratedCodeCacheTest {
+ protected:
+  // The largest entry that is stored, and one that is only a bit larger.
+  static constexpr size_t kLargestStored = kMaxSizeInBytes / 8 * 7;
+  static constexpr size_t kOversized = kLargestStored + 1;
+
+  void Write(const GURL& url, const std::string& data) {
+    WriteToCache(url, GURL(kInitialOrigin), data, base::Time::Now());
+    task_environment_.RunUntilIdle();
+  }
+
+  // Returns the stored data, or an empty string if there is none.
+  std::string Fetch(const GURL& url) {
+    received_ = false;
+    received_data_.clear();
+    FetchFromCache(url, GURL(kInitialOrigin));
+    task_environment_.RunUntilIdle();
+    EXPECT_TRUE(received_);
+    return received_data_;
+  }
+
+  static base::Time OneHourLater() {
+    return base::subtle::TimeNowIgnoringOverride() + base::Hours(1);
+  }
+
+  base::test::ScopedFeatureList oversized_feature_list_;
+};
+
+TEST_P(GeneratedCodeCacheOversizedWasmTest, FeatureOffEvictsOlderVersion) {
+  oversized_feature_list_.InitAndDisableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  InitializeCache(GeneratedCodeCache::CodeCacheType::kWebAssembly);
+  const GURL url(kInitialUrl);
+  Write(url, std::string(kMaxSizeInBytes / 2, 'a'));
+  Write(url, std::string(kMaxSizeInBytes - 1024, 'b'));
+  EXPECT_TRUE(Fetch(url).empty());
+}
+
+TEST_P(GeneratedCodeCacheOversizedWasmTest, KeepsOlderVersion) {
+  oversized_feature_list_.InitAndEnableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  InitializeCache(GeneratedCodeCache::CodeCacheType::kWebAssembly);
+  const GURL url(kInitialUrl);
+  const std::string older(kMaxSizeInBytes / 2, 'a');
+  Write(url, older);
+  Write(url, std::string(kOversized, 'b'));
+  EXPECT_TRUE(Fetch(url) == older);
+}
+
+// In a larger cache, the limit for a single file is below 7/8 of the cache.
+TEST_P(GeneratedCodeCacheOversizedWasmTest, KeepsOlderVersionAtFileSizeLimit) {
+  oversized_feature_list_.InitAndEnableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  constexpr size_t kMiB = 1024 * 1024;
+  generated_code_cache_ = std::make_unique<GeneratedCodeCache>(
+      cache_path_, 8 * kMiB, GeneratedCodeCache::CodeCacheType::kWebAssembly);
+  const GURL url(kInitialUrl);
+  const std::string older(kMiB, 'a');
+  Write(url, older);
+  Write(url, std::string(6 * kMiB, 'b'));
+  EXPECT_TRUE(Fetch(url) == older);
+}
+
+TEST_P(GeneratedCodeCacheOversizedWasmTest, StoresLargestEntry) {
+  oversized_feature_list_.InitAndEnableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  InitializeCache(GeneratedCodeCache::CodeCacheType::kWebAssembly);
+  const GURL url(kInitialUrl);
+  const std::string largest(kLargestStored, 'b');
+  Write(url, std::string(kMaxSizeInBytes / 2, 'a'));
+
+  // Both versions don't fit, and the older one is evicted first.
+  base::subtle::ScopedTimeClockOverrides later(&OneHourLater, nullptr, nullptr);
+  Write(url, largest);
+  EXPECT_TRUE(Fetch(url) == largest);
+}
+
+TEST_P(GeneratedCodeCacheOversizedWasmTest, KeepsOtherModules) {
+  oversized_feature_list_.InitAndEnableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  InitializeCache(GeneratedCodeCache::CodeCacheType::kWebAssembly);
+  const GURL url1("http://example.com/1.wasm");
+  const GURL url2("http://example.com/2.wasm");
+  const GURL url3("http://example.com/3.wasm");
+  const std::string code1(kMaxSizeInBytes / 3, 'a');
+  const std::string code2(kMaxSizeInBytes / 3, 'b');
+  Write(url1, code1);
+  Write(url2, code2);
+
+  // The older entries would be evicted first.
+  base::subtle::ScopedTimeClockOverrides later(&OneHourLater, nullptr, nullptr);
+  Write(url3, std::string(kOversized, 'c'));
+  EXPECT_TRUE(Fetch(url1) == code1);
+  EXPECT_TRUE(Fetch(url2) == code2);
+  EXPECT_TRUE(Fetch(url3).empty());
+}
+
+TEST_P(GeneratedCodeCacheOversizedWasmTest, DoesNotAffectJavaScript) {
+  oversized_feature_list_.InitAndEnableFeature(
+      features::kCobaltSkipOversizedWasmCodeCacheEntries);
+  InitializeCache(GeneratedCodeCache::CodeCacheType::kJavaScript);
+  const GURL url(kInitialUrl);
+  const std::string code(kOversized, 'a');
+  Write(url, code);
+  EXPECT_TRUE(Fetch(url) == code);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         GeneratedCodeCacheOversizedWasmTest,
+                         testing::Values(false));
+#endif  // BUILDFLAG(IS_COBALT)
 
 TEST_P(GeneratedCodeCacheTest, WriteLargeEntry) {
   GURL new_url("http://example1.com/script.js");

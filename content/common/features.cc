@@ -143,6 +143,13 @@ BASE_FEATURE(kCobaltAllowCriticalMemoryPressureHandlingInForeground,
 BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
              "CobaltSkipSyncGpuChannelWhenHidden",
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled, GeneratedCodeCache doesn't store the compiled code of a Wasm
+// module that is too large to stay in the cache. An older version of the same
+// module, with less code in it, stays usable then.
+BASE_FEATURE(kCobaltSkipOversizedWasmCodeCacheEntries,
+             "CobaltSkipOversizedWasmCodeCacheEntries",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.
