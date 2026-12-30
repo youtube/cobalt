@@ -19,6 +19,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/memory_pressure_listener.h"
+#include "base/memory/memory_pressure_listener_registry.h"
 #include "base/run_loop.h"
 #include "base/test/gtest_util.h"
 #include "base/test/task_environment.h"
@@ -31,6 +32,22 @@ namespace cobalt {
 namespace memory {
 
 namespace {
+
+class TestMemoryPressureListener : public base::MemoryPressureListener {
+ public:
+  explicit TestMemoryPressureListener(
+      base::RepeatingCallback<void(base::MemoryPressureLevel)> callback)
+      : callback_(std::move(callback)),
+        registration_(base::MemoryPressureListenerTag::kTest, this) {}
+
+  void OnMemoryPressure(base::MemoryPressureLevel level) override {
+    callback_.Run(level);
+  }
+
+ private:
+  base::RepeatingCallback<void(base::MemoryPressureLevel)> callback_;
+  base::MemoryPressureListenerRegistration registration_;
+};
 
 constexpr uint64_t kTestBudgetBytes = 200ULL * 1024 * 1024;  // 200 MB
 
@@ -63,9 +80,8 @@ class CobaltSystemMemoryPressureEvaluatorTest : public testing::Test {
         /*poll_interval=*/base::Seconds(10),
         /*cooldown=*/base::Seconds(60));
 
-    listener_ = std::make_unique<base::MemoryPressureListener>(
-        FROM_HERE,
-        base::BindRepeating(
+    listener_ =
+        std::make_unique<TestMemoryPressureListener>(base::BindRepeating(
             &CobaltSystemMemoryPressureEvaluatorTest::OnMemoryPressure,
             base::Unretained(this)));
   }
@@ -86,8 +102,7 @@ class CobaltSystemMemoryPressureEvaluatorTest : public testing::Test {
 
   uint64_t GetMediaAllowance() const { return media_allowance_bytes_; }
 
-  void OnMemoryPressure(
-      base::MemoryPressureListener::MemoryPressureLevel level) {
+  void OnMemoryPressure(base::MemoryPressureLevel level) {
     notifications_.push_back(level);
   }
 
@@ -103,6 +118,7 @@ class CobaltSystemMemoryPressureEvaluatorTest : public testing::Test {
   }
 
  protected:
+  base::MemoryPressureListenerRegistry memory_pressure_listener_registry_;
   base::test::TaskEnvironment task_environment_;
   base::ProcessMemoryInfo proc_info_;
   uint64_t media_allowance_bytes_ = 0;
@@ -110,8 +126,8 @@ class CobaltSystemMemoryPressureEvaluatorTest : public testing::Test {
 
   std::unique_ptr<::memory_pressure::MultiSourceMemoryPressureMonitor> monitor_;
   std::unique_ptr<CobaltSystemMemoryPressureEvaluator> evaluator_;
-  std::unique_ptr<base::MemoryPressureListener> listener_;
-  std::vector<base::MemoryPressureListener::MemoryPressureLevel> notifications_;
+  std::unique_ptr<TestMemoryPressureListener> listener_;
+  std::vector<base::MemoryPressureLevel> notifications_;
 };
 
 // -----------------------------------------------------------------------------
@@ -123,8 +139,7 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, NormalProcessMemory) {
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
 
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, evaluator_->current_vote());
   EXPECT_TRUE(notifications_.empty());
 }
 
@@ -134,11 +149,9 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessTransitionToModerate) {
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
 
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator_->current_vote());
   ASSERT_EQ(1u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            notifications_.back());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, notifications_.back());
 }
 
 TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessTransitionToCritical) {
@@ -147,11 +160,9 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessTransitionToCritical) {
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
 
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
   ASSERT_EQ(1u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            notifications_.back());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, notifications_.back());
 }
 
 TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessLifecycleRecovery) {
@@ -159,39 +170,46 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessLifecycleRecovery) {
   SetProcessPrivateMemoryMB(175);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator_->current_vote());
   EXPECT_EQ(1u, notifications_.size());
 
   // 2. Critical (transitions immediately without cooldown delay).
   SetProcessPrivateMemoryMB(195);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
   EXPECT_EQ(2u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            notifications_.back());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, notifications_.back());
 
   // 3. Drop back to Moderate: old_vote != current_vote(), so notifies
   // immediately.
   SetProcessPrivateMemoryMB(175);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator_->current_vote());
   EXPECT_EQ(3u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            notifications_.back());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, notifications_.back());
 
-  // 4. Recover to 140 MB (70%).
+  // 4. Recover to 140 MB (70%): covers returning from a memory-heavy view back
+  // to normal usage so active caches restore full limits and newly created
+  // components do not start throttled.
   SetProcessPrivateMemoryMB(140);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
-            evaluator_->current_vote());
-  // NONE does not notify listeners.
-  EXPECT_EQ(3u, notifications_.size());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, evaluator_->current_vote());
+  ASSERT_EQ(4u, notifications_.size());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, notifications_.back());
+
+  // Repeated NONE should not re-notify.
+  evaluator_->CheckMemoryPressure();
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(4u, notifications_.size());
+
+  // Listeners registered after recovery should observe NONE.
+  TestMemoryPressureListener late_listener(
+      base::BindRepeating([](base::MemoryPressureLevel) {}));
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE,
+            late_listener.memory_pressure_level());
 }
 
 // -----------------------------------------------------------------------------
@@ -223,16 +241,14 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, CriticalAlwaysNotifies) {
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(1u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
 
   // 2. Next check while still Critical fires notification immediately again
   // (no cooldown suppression for critical emergency pressure).
   task_environment_.FastForwardBy(base::Seconds(10));
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(2u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
 }
 
 TEST_F(CobaltSystemMemoryPressureEvaluatorTest,
@@ -249,8 +265,7 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest,
   task_environment_.FastForwardBy(base::Seconds(10));
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(2u, notifications_.size());
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator_->current_vote());
 
   // 3. Sustained Moderate: suppressed within cooldown.
   task_environment_.FastForwardBy(base::Seconds(10));
@@ -273,8 +288,7 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest,
   // Without media allowance -> CRITICAL.
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
 
   // Simulate 100 MB media buffer allocation (e.g. video playback started).
   // Effective budget becomes 200 MB + 100 MB = 300 MB.
@@ -282,16 +296,14 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest,
   SetMediaAllowanceMB(100);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, evaluator_->current_vote());
 
   // If memory continues growing during playback to 270 MB (90% of 300 MB) ->
   // MODERATE.
   SetProcessPrivateMemoryMB(270);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator_->current_vote());
 
   // Playback stops, media allowance returns to 0.
   // Effective budget returns to 200 MB.
@@ -299,8 +311,7 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest,
   SetMediaAllowanceMB(0);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_CRITICAL, evaluator_->current_vote());
 }
 
 TEST_F(CobaltSystemMemoryPressureEvaluatorTest, HandlesErrorsGracefully) {
@@ -308,8 +319,7 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, HandlesErrorsGracefully) {
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
 
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
-            evaluator_->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, evaluator_->current_vote());
   EXPECT_TRUE(notifications_.empty());
 }
 
@@ -369,25 +379,25 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ParameterSanitization) {
   SetProcessPrivateMemoryMB(180);
   evaluator->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
-            evaluator->current_vote());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, evaluator->current_vote());
 
 #if DCHECK_IS_ON()
   // Inverted fractions (moderate > critical) violate invariants and trigger a
   // DCHECK failure.
-  EXPECT_DCHECK_DEATH(std::make_unique<CobaltSystemMemoryPressureEvaluator>(
-      monitor_->CreateVoter(),
-      base::BindRepeating(
-          &CobaltSystemMemoryPressureEvaluatorTest::GetProcessMemoryInfo,
-          base::Unretained(this)),
-      base::BindRepeating(
-          &CobaltSystemMemoryPressureEvaluatorTest::GetMediaAllowance,
-          base::Unretained(this)),
-      kTestBudgetBytes,
-      /*moderate_process_memory_fraction=*/0.95f,
-      /*critical_process_memory_fraction=*/0.85f,
-      /*poll_interval=*/base::Seconds(10),
-      /*cooldown=*/base::Seconds(60)));
+  EXPECT_DCHECK_DEATH(
+      static_cast<void>(std::make_unique<CobaltSystemMemoryPressureEvaluator>(
+          monitor_->CreateVoter(),
+          base::BindRepeating(
+              &CobaltSystemMemoryPressureEvaluatorTest::GetProcessMemoryInfo,
+              base::Unretained(this)),
+          base::BindRepeating(
+              &CobaltSystemMemoryPressureEvaluatorTest::GetMediaAllowance,
+              base::Unretained(this)),
+          kTestBudgetBytes,
+          /*moderate_process_memory_fraction=*/0.95f,
+          /*critical_process_memory_fraction=*/0.85f,
+          /*poll_interval=*/base::Seconds(10),
+          /*cooldown=*/base::Seconds(60))));
 #endif  // DCHECK_IS_ON()
 }
 

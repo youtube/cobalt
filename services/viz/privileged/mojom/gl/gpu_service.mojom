@@ -17,8 +17,11 @@ import "gpu/ipc/common/sync_token.mojom";
 import "media/mojo/mojom/video_encode_accelerator.mojom";
 import "mojo/public/mojom/base/byte_string.mojom";
 import "mojo/public/mojom/base/process_id.mojom";
+[EnableIfNot=is_cobalt]
 import "services/webnn/public/mojom/features.mojom";
+[EnableIfNot=is_cobalt]
 import "services/webnn/public/mojom/webnn_context_provider.mojom";
+[EnableIfNot=is_cobalt]
 import "services/webnn/public/mojom/webnn_service_introspection.mojom";
 import "ui/gfx/geometry/mojom/geometry.mojom";
 import "ui/gfx/mojom/buffer_types.mojom";
@@ -137,7 +140,7 @@ interface GpuService {
 
   // Binds the pending receiver used to access the hardware accelerated OS
   // machine learning APIs.
-  [RuntimeFeature=webnn.mojom.features.kWebMachineLearningNeuralNetwork]
+  [EnableIfNot=is_cobalt, RuntimeFeature=webnn.mojom.features.kWebMachineLearningNeuralNetwork]
   BindWebNNContextProvider(
       pending_receiver<webnn.mojom.WebNNContextProvider>? receiver,
       int32 client_id,
@@ -145,6 +148,7 @@ interface GpuService {
       bool is_incognito);
 
   // Binds the pending receiver used to send the WebNN introspection data.
+  [EnableIfNot=is_cobalt]
   BindWebNNServiceIntrospection(
       pending_receiver<webnn.mojom.WebNNServiceIntrospection>? receiver);
 
