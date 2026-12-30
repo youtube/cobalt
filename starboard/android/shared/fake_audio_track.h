@@ -67,6 +67,9 @@ class FakeAudioTrack : public AudioTrack {
     return tunnel_mode_audio_session_id_;
   }
   void set_consumed_frames(int64_t consumed);
+  // While frozen, GetAudioTimestamp() repeats its last result, like an
+  // AudioTrack that has run out of audio.
+  void set_timestamp_frozen(bool frozen);
   void simulate_device_change(AudioDeviceChange change);
   void simulate_device_change(bool changed);
   void set_underrun_count(int count);
@@ -84,6 +87,7 @@ class FakeAudioTrack : public AudioTrack {
   int pause_and_flush_count_ = 0;
   int64_t written_frames_ = 0;
   int64_t consumed_frames_ = 0;
+  std::optional<AudioTimestamp> frozen_timestamp_;
   double playback_rate_ = 1.0;
   double volume_ = 1.0;
   AudioDeviceChange device_change_ = AudioDeviceChange::kNone;

@@ -53,6 +53,7 @@ void FakeAudioTrack::PauseAndFlush() {
   play_state_ = PlayState::kPaused;
   written_frames_ = 0;
   consumed_frames_ = 0;
+  frozen_timestamp_.reset();
   ++pause_and_flush_count_;
 }
 
@@ -102,6 +103,9 @@ void FakeAudioTrack::SetVolume(double volume) {
 
 AudioTrack::AudioTimestamp FakeAudioTrack::GetAudioTimestamp() {
   std::lock_guard lock(mutex_);
+  if (frozen_timestamp_) {
+    return *frozen_timestamp_;
+  }
   AudioTimestamp timestamp;
   timestamp.updated_at_us = CurrentMonotonicTime();
   timestamp.frame_position = consumed_frames_;
@@ -163,6 +167,16 @@ int FakeAudioTrack::pause_and_flush_count() const {
 void FakeAudioTrack::set_consumed_frames(int64_t consumed) {
   std::lock_guard lock(mutex_);
   consumed_frames_ = consumed;
+}
+
+void FakeAudioTrack::set_timestamp_frozen(bool frozen) {
+  std::lock_guard lock(mutex_);
+  if (frozen) {
+    frozen_timestamp_ =
+        AudioTimestamp{consumed_frames_, CurrentMonotonicTime()};
+  } else {
+    frozen_timestamp_.reset();
+  }
 }
 
 void FakeAudioTrack::simulate_device_change(AudioDeviceChange change) {

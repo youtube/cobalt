@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "build/build_config.h"
+#include "build/buildflag.h"
 #include "starboard/android/shared/audio_decoder_passthrough.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
@@ -26,6 +28,7 @@
 #include "starboard/common/string.h"
 #include "starboard/common/thread_options.h"
 #include "starboard/common/time.h"
+#include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/mime_supportability_cache.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -37,6 +40,14 @@ namespace {
 constexpr int kMaxDecodedAudios = 64;
 
 constexpr int64_t kAudioTrackUpdateInternal = 5'000;  // 5ms
+
+bool IsMediaTimeCapEnabled() {
+#if !BUILDFLAG(IS_STARBOARD)
+  return features::FeatureList::IsEnabled(features::kCapPassthroughMediaTime);
+#else   // !BUILDFLAG(IS_STARBOARD)
+  return false;
+#endif  // !BUILDFLAG(IS_STARBOARD)
+}
 
 constexpr int kPreferredBufferSizeInBytes = 16 * 1024;
 
@@ -137,6 +148,7 @@ AudioRendererPassthrough::AudioRendererPassthrough(
       audio_stream_info_(audio_stream_info),
       tunnel_mode_audio_session_id_(tunnel_mode_audio_session_id),
       decoder_(std::move(decoder)),
+      cap_media_time_(!tunnel_mode_audio_session_id && IsMediaTimeCapEnabled()),
       audio_track_factory_(std::move(audio_track_factory)) {
   SB_CHECK(decoder_);
   SB_CHECK(audio_track_factory_);
@@ -335,6 +347,7 @@ void AudioRendererPassthrough::Seek(int64_t seek_to_time) {
   end_of_stream_written_ = false;
 
   stopped_timestamp_.reset();
+  underflow_updated_at_.reset();
   first_audio_timestamp_ = -1;
   if (!seek_to_time_set) {
     seek_to_time_ = seek_to_time;
@@ -416,7 +429,6 @@ MediaTimeInfo AudioRendererPassthrough::GetCurrentMediaTime() {
     return info;
   }
 
-  // TODO: Cap this to the maximum frames written to the AudioTrack.
   auto now = CurrentMonotonicTime();
   SB_LOG_IF(WARNING, now < updated_at)
       << "now (" << now << ") is not greater than updated_at (" << updated_at
@@ -426,6 +438,25 @@ MediaTimeInfo AudioRendererPassthrough::GetCurrentMediaTime() {
       << ") is greater than 1s. (playback_time " << playback_time << ")";
 
   playback_time += std::max<int64_t>(now - updated_at, 0);
+  if (cap_media_time_) {
+    // The timestamp stops being updated when the AudioTrack runs out of audio.
+    // Stop the media time at the end of the written audio then, and keep it
+    // there until the timestamp is updated, because audio written in the
+    // meantime isn't played yet.
+    if (underflow_updated_at_ != updated_at) {
+      const int64_t written_until =
+          audio_start_time + total_frames_written_ * 1'000'000LL /
+                                 audio_stream_info_.samples_per_second;
+      if (playback_time > written_until) {
+        underflow_updated_at_ = updated_at;
+        underflow_media_time_ = written_until;
+      }
+    }
+    if (underflow_updated_at_ == updated_at) {
+      playback_time = underflow_media_time_;
+      info.is_underflow = true;
+    }
+  }
 
   info.media_time = std::max(playback_time, seek_to_time_);
   return info;
@@ -546,14 +577,15 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
   if (previous_state.playing() != current_state.playing()) {
     if (current_state.playing()) {
       audio_track_->Play();
-      audio_track_paused_ = false;
       SB_LOG(INFO) << "Played on AudioTrack thread.";
       std::lock_guard scoped_lock(mutex_);
+      audio_track_paused_ = false;
       stopped_timestamp_.reset();
     } else {
       audio_track_->Pause();
-      audio_track_paused_ = true;
       SB_LOG(INFO) << "Paused on AudioTrack thread.";
+      std::lock_guard scoped_lock(mutex_);
+      audio_track_paused_ = true;
     }
   }
 
@@ -610,6 +642,7 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
       }
 
       if (first_audio_timestamp_ < 0) {
+        std::lock_guard scoped_lock(mutex_);
         first_audio_timestamp_ = sync_time;
       }
 
@@ -618,6 +651,10 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
       if (decoded_audio_writing_offset_ ==
           decoded_audio_writing_in_progress_->size_in_bytes()) {
         total_frames_written_on_audio_track_thread_ += frames_per_input_buffer_;
+        if (cap_media_time_) {
+          std::lock_guard scoped_lock(mutex_);
+          total_frames_written_ = total_frames_written_on_audio_track_thread_;
+        }
         decoded_audio_writing_in_progress_ = std::nullopt;
         decoded_audio_writing_offset_ = 0;
         fully_written = true;
