@@ -1486,7 +1486,8 @@ class CobaltPlatformServiceBinderTest : public content::ShellTestBase {
     return manager;
   }
 
-  void ExercisePlatformService(bool wait_for_ui_thread_in_send) {
+  void ExercisePlatformService(bool wait_for_ui_thread_in_send,
+                               bool expect_off_ui_thread) {
     base::HistogramTester histogram_tester;
     auto manager = BindManager();
 
@@ -1514,6 +1515,8 @@ class CobaltPlatformServiceBinderTest : public content::ShellTestBase {
     open_loop.Run();
     histogram_tester.ExpectUniqueSample("Cobalt.PlatformService.Open.Success",
                                         true, 1);
+    histogram_tester.ExpectUniqueSample(
+        "Cobalt.PlatformService.Open.OffUiThread", expect_off_ui_thread, 1);
     histogram_tester.ExpectTotalCount("Cobalt.PlatformService.Open.DurationUs",
                                       1);
 
@@ -1560,7 +1563,8 @@ TEST_F(CobaltPlatformServiceBinderTest, RunsOnUiThreadByDefault) {
   feature_list.InitAndDisableFeature(
       features::kCobaltPlatformServicesOffUiThread);
 
-  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/false);
+  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/false,
+                          /*expect_off_ui_thread=*/false);
 
   EXPECT_TRUE(state_.has_on_ui_thread);
   EXPECT_FALSE(state_.has_on_service_thread);
@@ -1576,7 +1580,8 @@ TEST_F(CobaltPlatformServiceBinderTest, RunsOnServiceThreadWhenEnabled) {
   base::test::ScopedFeatureList feature_list(
       features::kCobaltPlatformServicesOffUiThread);
 
-  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/true);
+  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/true,
+                          /*expect_off_ui_thread=*/true);
 
   EXPECT_FALSE(state_.has_on_ui_thread);
   EXPECT_TRUE(state_.has_on_service_thread);
@@ -1653,6 +1658,8 @@ TEST_F(CobaltPlatformServiceBinderTest,
     EXPECT_FALSE(service.is_connected());
     histogram_tester.ExpectUniqueSample("Cobalt.PlatformService.Open.Success",
                                         false, 1);
+    histogram_tester.ExpectUniqueSample(
+        "Cobalt.PlatformService.Open.OffUiThread", off_ui_thread, 1);
   }
 }
 
