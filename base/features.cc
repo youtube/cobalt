@@ -282,6 +282,14 @@ BASE_FEATURE_PARAM(int,
                    "CobaltDirectTilingAsyncImageDecode_max_workers",
                    0);
 
+BASE_FEATURE(kCobaltSuppressPartialImagePaintInvalidation,
+             "CobaltSuppressPartialImagePaintInvalidation",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltEvictUnusedTileResources,
+             "CobaltEvictUnusedTileResources",
+             FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
