@@ -166,7 +166,6 @@ class ExoPlayerBridge final : private VideoSurfaceHolder {
       decode_target_graphics_context_provider_;
 
   bool owns_surface_ = false;
-  bool tunneled_playback_enabled_ = false;
   std::string init_error_msg_;
 
   ThreadChecker thread_checker_;
