@@ -923,6 +923,20 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.PlatformService.Open.OffUiThread" enum="Boolean"
+    expires_after="never">
+<!-- expires-never: Core platform service IPC health metric. -->
+
+  <owner>johnx@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Whether opening a Starboard platform service ran off the browser UI thread
+    (true when running on the dedicated platform service thread, false on the
+    browser UI thread). Recorded once per
+    PlatformServiceImpl::OpenStarboardService() call.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.PlatformService.Open.Success" enum="Boolean"
     expires_after="never">
 <!-- expires-never: Core platform service IPC health metric. -->

@@ -28,6 +28,7 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/elapsed_timer.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "starboard/extension/platform_service.h"
@@ -46,6 +47,9 @@ const CobaltExtensionPlatformServiceApi* g_api_for_testing = nullptr;
 
 void RecordOpenMetrics(bool success, base::TimeDelta duration) {
   base::UmaHistogramBoolean("Cobalt.PlatformService.Open.Success", success);
+  base::UmaHistogramBoolean(
+      "Cobalt.PlatformService.Open.OffUiThread",
+      !content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
   base::UmaHistogramMicrosecondsTimes("Cobalt.PlatformService.Open.DurationUs",
                                       duration);
 }
