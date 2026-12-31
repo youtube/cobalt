@@ -405,8 +405,9 @@ public class BaseStarboardBridge {
       if (shouldNotifySurface) {
         VideoSurfaceView.notifyVideoSurfaceChanged(null);
       }
-      // Safety net: if all activities are destroyed but services remain in mCobaltServices (e.g.
-      // if WebContents/RFH teardown was deferred or skipped), clean them up to prevent leaks.
+      // Safety net: if all activities are destroyed while services remain open (or while an
+      // off-UI-thread open is still in flight before inserting into mCobaltServices), schedule
+      // cleanup on the service thread to prevent leaks.
       if (!mCobaltServices.isEmpty()) {
         Log.w(
             TAG,
@@ -414,8 +415,8 @@ public class BaseStarboardBridge {
                 "onActivityDestroy: %d CobaltService instance(s) still open after last activity"
                     + " destroyed; force cleaning up.",
                 mCobaltServices.size()));
-        closeAllCobaltService();
       }
+      closeAllCobaltService();
     } else {
       // Note: During rapid restarts or configuration changes, Android allows a new Activity
       // instance's onCreate()/onStart() to run before the old instance's onDestroy() executes.
@@ -472,9 +473,15 @@ public class BaseStarboardBridge {
     Log.i(TAG, "Prepare to resume");
     // Bring our platform services to life before resuming so that they're ready to deal with
     // whatever the web app wants to do with them as part of its start/resume logic.
-    for (CobaltService service : mCobaltServices.values()) {
-      runOnServiceThread(service::beforeStartOrResume);
-    }
+    // Iterate inside the posted task so a service currently inside createCobaltService() on the
+    // service thread is included once openCobaltService() inserts it into mCobaltServices.
+    // When off-UI-thread mode is disabled, mServiceHandler uses the UI looper and runs inline.
+    runOnServiceThread(
+        () -> {
+          for (CobaltService service : mCobaltServices.values()) {
+            service.beforeStartOrResume();
+          }
+        });
     mAdvertisingId.refresh();
   }
 
@@ -483,16 +490,17 @@ public class BaseStarboardBridge {
     // We want the MediaSession to be deactivated immediately before suspending so that by the
     // time the launcher is visible, our "Now Playing" card is already gone. Then Cobalt and the
     // web app can take their time suspending after that.
-    for (CobaltService service : mCobaltServices.values()) {
-      runOnServiceThread(
-          () -> {
+    // Iterate inside the posted task so an in-flight off-UI-thread open cannot miss suspend.
+    runOnServiceThread(
+        () -> {
+          for (CobaltService service : mCobaltServices.values()) {
             try {
               service.beforeSuspend();
             } catch (Throwable e) {
               Log.i(TAG, "Caught exception in beforeSuspend: " + e.getMessage());
             }
-          });
-    }
+          }
+        });
   }
 
   protected void afterStopped() {
@@ -1055,13 +1063,14 @@ public class BaseStarboardBridge {
       Log.e(TAG, String.format("Cannot open unregistered service %s", serviceName));
       return null;
     }
+    // Capture the service looper before factory.createCobaltService() runs so lifecycle events
+    // arriving on the UI thread while opening are queued behind this open on the service thread.
+    Looper myLooper = Looper.myLooper();
+    if (myLooper != null && (mServiceHandler == null || mServiceHandler.getLooper() != myLooper)) {
+      mServiceHandler = new Handler(myLooper);
+    }
     CobaltService service = factory.createCobaltService(nativeService);
     if (service != null) {
-      Looper myLooper = Looper.myLooper();
-      if (myLooper != null
-          && (mServiceHandler == null || mServiceHandler.getLooper() != myLooper)) {
-        mServiceHandler = new Handler(myLooper);
-      }
       service.setServiceName(serviceName);
       service.setNativeService(nativeService);
       onServiceCreated(service);
@@ -1116,9 +1125,14 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   public void closeAllCobaltService() {
-    for (Long nativeService : new ArrayList<>(mCobaltServices.keySet())) {
-      runOnServiceThread(() -> closeCobaltService(nativeService));
-    }
+    // Snapshot and close inside the posted task so a service currently opening on the service
+    // thread is closed once openCobaltService() inserts it into mCobaltServices.
+    runOnServiceThread(
+        () -> {
+          for (Long nativeService : new ArrayList<>(mCobaltServices.keySet())) {
+            closeCobaltService(nativeService);
+          }
+        });
   }
 
   public byte[] sendToCobaltService(String serviceName, byte[] data) {
