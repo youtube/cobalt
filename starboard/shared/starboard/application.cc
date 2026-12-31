@@ -15,6 +15,8 @@
 #include "starboard/shared/starboard/application.h"
 
 #include <atomic>
+#include <cstddef>
+#include <optional>
 #include <string>
 
 #include "starboard/common/check_op.h"
@@ -23,6 +25,8 @@
 #include "starboard/common/string.h"
 #include "starboard/configuration.h"
 #include "starboard/event.h"
+#include "starboard/shared/starboard/app_lifecycle_lookup.h"
+#include "starboard/shared/starboard/app_lifecycle_types.h"
 
 namespace starboard {
 
@@ -31,10 +35,48 @@ namespace {
 const char kPreloadSwitch[] = "preload";
 const char kLinkSwitch[] = "link";
 const char kMinLogLevel[] = "min_log_level";
+// Opt-in switch to route application lifecycle transitions through the
+// Lean-verified lookup tables instead of the legacy switch statements.
+const char kUseVerifiedAppLifecycleSwitch[] = "use_verified_app_lifecycle";
 // Chromium's base/base_switches.h "--v". Positive numbers are equivalent to
 // debug (0), info, warning, error, fatal. Note that Starboard has no debug;
 // levels start at kSbLogPriorityInfo which is a 1.
 const char kV[] = "v";
+
+static_assert(Application::kStateUnstarted == app_lifecycle::kUnstarted);
+static_assert(Application::kStateStarted == app_lifecycle::kStarted);
+static_assert(Application::kStateBlurred == app_lifecycle::kBlurred);
+static_assert(Application::kStateConcealed == app_lifecycle::kConcealed);
+static_assert(Application::kStateFrozen == app_lifecycle::kFrozen);
+static_assert(Application::kStateStopped == app_lifecycle::kStopped);
+
+static_assert(kSbEventTypePreload == app_lifecycle::kPreload);
+static_assert(kSbEventTypeStart == app_lifecycle::kStart);
+static_assert(kSbEventTypeBlur == app_lifecycle::kBlur);
+static_assert(kSbEventTypeFocus == app_lifecycle::kFocus);
+static_assert(kSbEventTypeConceal == app_lifecycle::kConceal);
+static_assert(kSbEventTypeReveal == app_lifecycle::kReveal);
+static_assert(kSbEventTypeFreeze == app_lifecycle::kFreeze);
+static_assert(kSbEventTypeUnfreeze == app_lifecycle::kUnfreeze);
+static_assert(kSbEventTypeStop == app_lifecycle::kStop);
+
+constexpr app_lifecycle::State ToLifecycleState(Application::State state) {
+  return static_cast<app_lifecycle::State>(state);
+}
+
+constexpr std::optional<app_lifecycle::Event> ToLifecycleEvent(
+    SbEventType type) {
+  const int value = static_cast<int>(type);
+  if (value < 0 || value >= app_lifecycle::kEventCount) {
+    return std::nullopt;
+  }
+  return static_cast<app_lifecycle::Event>(value);
+}
+
+bool UseVerifiedAppLifecycle(const CommandLine* command_line) {
+  return command_line &&
+         command_line->HasSwitch(kUseVerifiedAppLifecycleSwitch);
+}
 
 void DeleteStartData(void* data) {
   SbEventStartData* start_data = static_cast<SbEventStartData*>(data);
@@ -323,6 +365,31 @@ bool Application::DispatchAndDelete(Application::Event* event) {
   // events because there may already be other lifecycle events in the queue.
 
   int64_t timestamp = scoped_event->event->timestamp;
+  if (const std::optional<app_lifecycle::Event> lifecycle_event =
+          ToLifecycleEvent(scoped_event->event->type);
+      lifecycle_event.has_value() &&
+      UseVerifiedAppLifecycle(command_line_.get())) {
+    const app_lifecycle::TransitionPlan plan =
+        app_lifecycle::LookupPlan(ToLifecycleState(state()), *lifecycle_event);
+    if (plan.stop_unstarted) {
+      state_ = kStateStopped;
+      error_level_ = scoped_event->error_level;
+      return false;
+    }
+    for (size_t i = 0; i < plan.synthesized_count; ++i) {
+      HandleEventAndUpdateState(
+          new Event(static_cast<SbEventType>(plan.synthesized[i]), timestamp,
+                    nullptr, nullptr));
+    }
+    if (!plan.deliver_original) {
+      return true;
+    }
+    if (scoped_event->event->type == kSbEventTypeStop) {
+      error_level_ = scoped_event->error_level;
+    }
+    return HandleEventAndUpdateState(scoped_event.release());
+  }
+
   switch (scoped_event->event->type) {
     case kSbEventTypePreload:
       if (state() != kStateUnstarted) {
@@ -490,6 +557,33 @@ bool Application::HandleEventAndUpdateState(Application::Event* event) {
 
   sb_event_handle_callback_(scoped_event->event);
 
+  if (const std::optional<app_lifecycle::Event> lifecycle_event =
+          ToLifecycleEvent(scoped_event->event->type);
+      lifecycle_event.has_value() &&
+      UseVerifiedAppLifecycle(command_line_.get())) {
+    const std::optional<app_lifecycle::State> next_state =
+        app_lifecycle::LookupNextState(ToLifecycleState(state()),
+                                       *lifecycle_event);
+    SB_DCHECK(next_state.has_value());
+    if (next_state.has_value()) {
+      state_ = static_cast<State>(*next_state);
+    }
+    if (scoped_event->event->type == kSbEventTypeFreeze) {
+      active_freeze_epoch_ = scoped_event->wake_or_stop_epoch;
+      // Run ~Event() (including any EventHandledCallback such as FreezeDone)
+      // while active_freeze_epoch_ identifies this Freeze transition, then
+      // clear it immediately so non-transitioning or later events cannot
+      // observe it.
+      scoped_event.reset();
+      active_freeze_epoch_.reset();
+    } else if (scoped_event->event->type == kSbEventTypeStop) {
+      return false;
+    }
+    // Should not be unstarted after the first event.
+    SB_DCHECK_NE(state(), kStateUnstarted);
+    return true;
+  }
+
   switch (scoped_event->event->type) {
     case kSbEventTypePreload:
       SB_DCHECK_EQ(state(), kStateUnstarted);
@@ -569,6 +663,10 @@ Application::Event* Application::CreateInitialEvent(SbEventType type,
 
 int Application::RunLoop() {
   SB_DCHECK(command_line_);
+  if (UseVerifiedAppLifecycle(command_line_.get())) {
+    SB_LOG(INFO) << "Using Lean-verified application lifecycle tables (--"
+                 << kUseVerifiedAppLifecycleSwitch << ").";
+  }
   if (IsPreloadImmediate()) {
     DispatchPreload(CurrentMonotonicTime());
   } else if (IsStartImmediate()) {
