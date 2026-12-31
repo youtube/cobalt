@@ -27,9 +27,86 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/test/scoped_feature_list.h"
 #include "gpu/config/gpu_finch_features.h"
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/base64.h"
+#include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
+#include "base/test/bind.h"
+#include "cc/paint/transfer_cache_entry.h"
+#include "gpu/command_buffer/service/service_transfer_cache.h"
+#include "third_party/skia/include/core/SkData.h"
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace gpu {
+
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+namespace {
+
+// Forwarding GrShaderCache::Client that records disk-flush callbacks in an
+// external event log so unit tests can assert ordering relative to
+// SharedContextState::PurgeMemory(). Used strictly on the test main thread and
+// outlived by |forward_to_| and |events_|.
+class RecordingGrShaderCacheClient final
+    : public raster::GrShaderCache::Client {
+ public:
+  RecordingGrShaderCacheClient(raster::GrShaderCache::Client* forward_to,
+                               std::vector<std::string>* events)
+      : forward_to_(forward_to), events_(events) {}
+
+  void StoreShader(const std::string& key, const std::string& shader) override {
+    events_->push_back("store:" + shader);
+    forward_to_->StoreShader(key, shader);
+  }
+
+  void TouchShaderOnDisk(const std::string& key) override {
+    events_->push_back("touch");
+    forward_to_->TouchShaderOnDisk(key);
+  }
+
+ private:
+  raw_ptr<raster::GrShaderCache::Client> forward_to_;
+  raw_ptr<std::vector<std::string>> events_;
+};
+
+// Minimal ServiceTransferCacheEntry that runs a callback on destruction during
+// SharedContextState::PurgeMemory(CRITICAL) so tests can observe purge timing
+// on the test main thread.
+class RecordingTransferCacheEntry final
+    : public cc::ServiceTransferCacheEntryBase<
+          cc::TransferCacheEntryType::kRawMemory> {
+ public:
+  explicit RecordingTransferCacheEntry(base::OnceClosure on_destroy)
+      : on_destroy_(std::move(on_destroy)) {}
+
+  ~RecordingTransferCacheEntry() final {
+    if (on_destroy_) {
+      std::move(on_destroy_).Run();
+    }
+  }
+
+  size_t CachedSize() const final { return 64u; }
+
+  bool Deserialize(GrDirectContext*,
+                   skgpu::graphite::Recorder*,
+                   base::span<const uint8_t>) final {
+    return true;
+  }
+
+ private:
+  base::OnceClosure on_destroy_;
+};
+
+}  // namespace
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 class GpuChannelManagerTest : public GpuChannelTestCommon {
  public:
@@ -74,6 +151,30 @@ class GpuChannelManagerTest : public GpuChannelTestCommon {
         ->OnMemoryAllocatedChange(id, old_size, new_size,
                                   GpuPeakMemoryAllocationSource::UNKNOWN);
   }
+
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  raster::GrShaderCache* EmplaceGrShaderCache(
+      size_t cache_limit,
+      raster::GrShaderCache::Client* client = nullptr) {
+    channel_manager()->gr_shader_cache_.emplace(
+        cache_limit, client ? client : channel_manager());
+    return channel_manager()->gr_shader_cache();
+  }
+
+  void ResetSharedContextAndShaderCache() {
+    if (channel_manager()->shared_context_state_) {
+      channel_manager()->shared_context_state_->MakeCurrent(nullptr);
+      channel_manager()->shared_context_state_.reset();
+    }
+    channel_manager()->gr_shader_cache_.reset();
+  }
+
+  void HandleMemoryPressure(
+      base::MemoryPressureListener::MemoryPressureLevel level) {
+    channel_manager()->HandleMemoryPressure(level);
+  }
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_COBALT)
   void TestApplicationBackgrounded(ContextType type,
@@ -176,6 +277,212 @@ TEST_F(GpuChannelManagerTest, OnBackgroundedWithoutWebGLKeepContextsEnabled) {
       features::kCobaltKeepWebGLContextsOnBackground);
   TestApplicationBackgrounded(CONTEXT_TYPE_OPENGLES2, true);
 }
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+// User journey: On a warm Starboard or Android (--use-starboard-lifecycle)
+// launch, GpuChannelManager receives CRITICAL memory pressure while foreground,
+// then conceals via OnBackgroundCleanup(). Unread preloaded GrShaderCache
+// entries must survive foreground CRITICAL pressure and be evicted immediately
+// during conceal cleanup (along with any late-arriving preloads during conceal)
+// without altering application_backgrounded_ state.
+TEST_F(GpuChannelManagerTest,
+       OnBackgroundCleanupEvictsUnreadPreloadedShadersAfterForegroundPurge) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Foreground CRITICAL pressure keeps unread preloaded shaders.
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Conceal via OnBackgroundCleanup() flushes and clears unread preloaded
+  // shaders to 0 bytes without changing application_backgrounded_.
+  channel_manager()->OnBackgroundCleanup();
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  // Late-arriving unread preloaded entries populated after conceal cleanup are
+  // evicted by concealed CRITICAL pressure, and foregrounding restores
+  // foreground protection.
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  channel_manager()->OnApplicationForegounded();
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+}
+
+// User journey: On conceal cleanup while a WebGL2 context is kept alive via
+// kCobaltKeepWebGLContextsOnBackground, GpuChannelManager must preserve the
+// WebGL channel and shared context state while still clearing unread preloaded
+// GrShaderCache entries to 0 bytes and evicting late-arriving preloads under
+// concealed CRITICAL pressure.
+TEST_F(GpuChannelManagerTest,
+       OnBackgroundCleanupWithWebGLKeepContextsClearsGrShaderCache) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kCobaltGpuShaderDiskCache,
+       features::kCobaltKeepWebGLContextsOnBackground},
+      {});
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  TestApplicationBackgrounded(CONTEXT_TYPE_WEBGL2,
+                              /*should_destroy_channel=*/false);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+  EXPECT_EQ(shader_cache->curr_size_bytes_for_testing(), 0u);
+
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+}
+
+// User journey: When backgrounding while SharedContextState is active,
+// GpuChannelManager flushes pre-existing deferred shader writes before
+// SharedContextState::PurgeMemory(CRITICAL) so context-loss teardown cannot
+// drop them, then flushes anything added during the context purge and clears
+// GrShaderCache to 0 bytes afterward.
+TEST_F(GpuChannelManagerTest,
+       OnApplicationBackgroundedFlushesBeforeAndClearsAfterSharedContextPurge) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltGpuShaderDiskCache);
+  std::vector<std::string> events;
+  RecordingGrShaderCacheClient client(channel_manager(), &events);
+  scoped_refptr<SharedContextState> shared_context_state;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&] {
+    shared_context_state.reset();
+    ResetSharedContextAndShaderCache();
+  }));
+
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(1024u, &client);
+  ASSERT_TRUE(shader_cache);
+
+  ContextResult result = ContextResult::kFatalFailure;
+  shared_context_state = channel_manager()->GetSharedContextState(&result);
+  ASSERT_EQ(result, ContextResult::kSuccess);
+  ASSERT_TRUE(shared_context_state);
+  ASSERT_TRUE(shared_context_state->transfer_cache());
+
+  {
+    raster::GrShaderCache::ScopedCacheUse cache_use(shader_cache,
+                                                    /*client_id=*/1);
+    auto pre_key = SkData::MakeWithCString("pre_purge_key");
+    constexpr std::string_view kPrePurge = "pre_purge";
+    auto pre_blob = SkData::MakeWithCopy(kPrePurge.data(), kPrePurge.size());
+    shader_cache->store(*pre_key, *pre_blob);
+  }
+  ASSERT_TRUE(events.empty());
+
+  shared_context_state->transfer_cache()->CreateLocalEntry(
+      ServiceTransferCache::EntryKey(/*decoder_id=*/1,
+                                     cc::TransferCacheEntryType::kRawMemory,
+                                     /*entry_id=*/1),
+      std::make_unique<RecordingTransferCacheEntry>(
+          base::BindLambdaForTesting([&] {
+            events.push_back("purge");
+            // Cache was flushed before PurgeMemory(CRITICAL), not cleared yet.
+            EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+            raster::GrShaderCache::ScopedCacheUse cache_use(shader_cache,
+                                                            /*client_id=*/1);
+            auto during_key = SkData::MakeWithCString("during_purge_key");
+            constexpr std::string_view kDuringPurge = "during_purge";
+            auto during_blob =
+                SkData::MakeWithCopy(kDuringPurge.data(), kDuringPurge.size());
+            shader_cache->store(*during_key, *during_blob);
+          })));
+
+  channel_manager()->OnApplicationBackgrounded();
+  EXPECT_THAT(events, ::testing::ElementsAre("store:pre_purge", "purge",
+                                             "store:during_purge"));
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+  EXPECT_EQ(shader_cache->curr_size_bytes_for_testing(), 0u);
+}
+
+// User journey: When kCobaltGpuShaderDiskCache is disabled (control arm),
+// OnBackgroundCleanup() and OnApplicationBackgrounded() must not run the
+// feature-gated cache clear, while foreground CRITICAL memory pressure retains
+// default eviction of unread preloaded entries.
+TEST_F(GpuChannelManagerTest,
+       FeatureDisabledPreservesPreExistingPurgeAndConcealBehavior) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnBackgroundCleanup();
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnApplicationBackgrounded();
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  channel_manager()->OnApplicationForegounded();
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+}
+
+// User journey: On Android, hiding the app invokes OnApplicationBackgrounded()
+// and resuming invokes OnApplicationForegounded(). Unread preloaded shaders
+// must be evicted on backgrounding and on subsequent background CRITICAL
+// pressure, and protected again once foregrounded.
+TEST_F(
+    GpuChannelManagerTest,
+    OnApplicationBackgroundedEvictsUnreadPreloadedShadersAndRestoresOnResume) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltGpuShaderDiskCache);
+  constexpr size_t kCacheLimit = 1024u;
+  raster::GrShaderCache* shader_cache = EmplaceGrShaderCache(kCacheLimit);
+  ASSERT_TRUE(shader_cache);
+
+  const std::string encoded_key = base::Base64Encode("startup_shader");
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+
+  // Backgrounding evicts unread preloaded shaders immediately even if no
+  // subsequent CRITICAL signal arrives.
+  channel_manager()->OnApplicationBackgrounded();
+  EXPECT_TRUE(channel_manager()->application_backgrounded());
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  // Any unread entries populated while backgrounded are also evicted on
+  // CRITICAL pressure.
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 0u);
+
+  // Foregrounding restores foreground protection for unread preloaded entries.
+  channel_manager()->OnApplicationForegounded();
+  EXPECT_FALSE(channel_manager()->application_backgrounded());
+  shader_cache->PopulateCache(encoded_key, "shader_blob");
+  HandleMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_EQ(shader_cache->num_cache_entries(), 1u);
+}
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #else
 TEST_F(GpuChannelManagerTest, OnBackgroundedWithWebGL) {
   TestApplicationBackgrounded(CONTEXT_TYPE_WEBGL2, false);
