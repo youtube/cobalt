@@ -24,7 +24,8 @@ struct SbDecodeTargetPrivate {
    public:
     Data() {}
 
-    SbDecodeTargetInfo info;
+    // Value-initialized so that planes a target doesn't use hold texture 0.
+    SbDecodeTargetInfo info = {};
 
    private:
     friend class starboard::RefCounted<Data>;

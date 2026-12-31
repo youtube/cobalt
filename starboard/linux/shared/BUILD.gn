@@ -332,6 +332,7 @@ source_set("starboard_platform_tests") {
   testonly = true
 
   sources = media_tests_sources + player_tests_sources + [
+              "//starboard/linux/shared/decode_target_internal_test.cc",
               "//starboard/linux/shared/low_memory_kill_test.cc",
               "//starboard/shared/ffmpeg/ffmpeg_audio_decoder_test.cc",
               "//starboard/shared/signal/system_request_freeze_test.cc",
@@ -343,6 +344,7 @@ source_set("starboard_platform_tests") {
     ":starboard_platform",
     "//starboard:starboard_group",
     "//starboard/shared/starboard/player/filter/testing:test_util",
+    "//starboard/testing:fake_graphics_context_provider",
     "//testing/gmock",
     "//testing/gtest",
   ]
