@@ -287,8 +287,7 @@
     "internal_target": "testing/container/wpt:yts_wpt_test_ci_android_arm_devices",
     "runs_on": "device",
     "test_type": "yts_wpt_test",
-    "test_attempts": 2,
-    "required": false
+    "test_attempts": 2
   },
   {
     "internal_target": "testing/maneki/cobalt/kimono_tests:yts_finch_experiments_api_sabrina_custom_test",
