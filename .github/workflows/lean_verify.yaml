@@ -1,0 +1,44 @@
+name: lean-verify
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'starboard/shared/starboard/lean/**'
+      - '.github/workflows/lean_verify.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'starboard/shared/starboard/lean/**'
+      - '.github/workflows/lean_verify.yaml'
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify Lean 4 Proofs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Lean verification files
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            starboard/shared/starboard/lean
+      - name: Ensure zstd is installed
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y zstd
+          fi
+      - name: Verify Lean proofs and axioms
+        run: starboard/shared/starboard/lean/verify.sh --fetch
