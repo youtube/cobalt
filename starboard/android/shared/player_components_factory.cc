@@ -468,11 +468,22 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       SB_LOG_IF(INFO, pause_using_audio_track_state)
           << "pause_using_audio_track_state is set to true.";
 
+      // |enable_flush_during_seek| also drives the video decoder, and is off
+      // on devices whose video decoder cannot be flushed reliably. The audio
+      // decoder can be flushed on its own.
+      const bool enable_audio_decoder_flush_during_seek =
+          experimental_features.GetBool(
+              kMediaEnableAudioDecoderFlushDuringSeek);
+      SB_LOG_IF(INFO, enable_audio_decoder_flush_during_seek)
+          << "enable_audio_decoder_flush_during_seek is set to true.";
+      const bool enable_audio_flush_during_seek =
+          enable_flush_during_seek || enable_audio_decoder_flush_during_seek;
+
       const bool force_platform_opus_decoder = force_platform_opus_decoder_;
       auto decoder_creator =
-          [enable_flush_during_seek, force_platform_opus_decoder, job_queue](
-              const AudioStreamInfo& audio_stream_info,
-              SbDrmSystem drm_system) -> std::unique_ptr<AudioDecoder> {
+          [enable_audio_flush_during_seek, force_platform_opus_decoder,
+           job_queue](const AudioStreamInfo& audio_stream_info,
+                      SbDrmSystem drm_system) -> std::unique_ptr<AudioDecoder> {
         if (UseLibopusDecoder(audio_stream_info.codec, drm_system,
                               force_platform_opus_decoder)) {
           return OpusAudioDecoder::Create(job_queue, audio_stream_info);
@@ -480,7 +491,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
                    audio_stream_info.codec == kSbMediaAudioCodecOpus) {
           auto audio_decoder_impl = MediaCodecAudioDecoder::Create(
               job_queue, audio_stream_info, drm_system,
-              enable_flush_during_seek);
+              enable_audio_flush_during_seek);
           if (audio_decoder_impl) {
             return std::move(audio_decoder_impl.value());
           }
@@ -512,7 +523,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       components.audio.decoder = std::make_unique<AdaptiveAudioDecoder>(
           job_queue, creation_parameters.audio_stream_info(),
           creation_parameters.drm_system(), decoder_creator,
-          enable_reset_audio_decoder,
+          enable_reset_audio_decoder || enable_audio_decoder_flush_during_seek,
           CreateOutputFormatAdjustmentCallback(
               creation_parameters.audio_stream_info(), *renderer_sink));
       components.audio.renderer_sink = std::move(renderer_sink);
