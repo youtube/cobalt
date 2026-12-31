@@ -476,6 +476,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "apk/app/src/test/java/dev/cobalt/media/PerformancePointsMetricsTest.java",
     "apk/app/src/test/java/dev/cobalt/media/VideoCodecSizeResolverTest.java",
     "apk/app/src/test/java/dev/cobalt/media/VideoSurfaceViewTest.java",
+    "apk/app/src/test/java/dev/cobalt/testing/TestActivityWakeHelperTest.java",
     "apk/app/src/test/java/dev/cobalt/testing/WidevineProvisionerTest.java",
     "apk/app/src/test/java/dev/cobalt/util/DisplayUtilTest.java",
     "apk/app/src/test/java/dev/cobalt/util/HolderTest.java",
@@ -488,6 +489,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     ":cobalt_browser_java",
     ":cobalt_main_java",
     ":cobalt_pip_java",
+    ":test_activity_wake_helper_java",
     ":widevine_provisioner_java",
     "//base:base_cached_flags_java",
     "//base:base_java",
@@ -508,6 +510,13 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "//url:gurl_java",
   ]
   ignore_all_data_deps = false
+}
+
+android_library("test_activity_wake_helper_java") {
+  testonly = true
+  sources =
+      [ "apk/app/src/main/java/dev/cobalt/testing/TestActivityWakeHelper.java" ]
+  deps = [ "//third_party/androidx:androidx_annotation_annotation_java" ]
 }
 
 android_library("widevine_provisioner_java") {
