@@ -263,6 +263,12 @@ class V8_EXPORT_PRIVATE HeapBase : public cppgc::HeapHandle {
 
   using HeapHandle::is_incremental_marking_in_progress;
 
+#if BUILDFLAG(IS_COBALT)
+  // Invoked on the mutator thread after sweeping completes and any pooled pages
+  // scheduled for discard/decommit have been released.
+  virtual void OnSweepingCompleted();
+#endif
+
  protected:
   static std::unique_ptr<PageBackend> InitializePageBackend(
       PageAllocator& allocator);

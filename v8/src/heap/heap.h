@@ -1319,6 +1319,14 @@ class Heap final {
   // Returns the amount of memory currently committed for the old space.
   size_t CommittedOldGenerationMemory();
 
+#if BUILDFLAG(IS_COBALT)
+  // Returns committed memory tracked by MemoryReducer (V8 old generation plus
+  // CppHeap resident and pooled memory when enabled).
+  size_t CommittedMemoryForMemoryReducer();
+
+  void NotifyCppHeapSweepingCompleted();
+#endif
+
   // Returns the amount of executable memory currently committed for the heap.
   size_t CommittedMemoryExecutable();
 
