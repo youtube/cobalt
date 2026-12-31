@@ -25,8 +25,10 @@
 #include "third_party/perfetto/include/perfetto/tracing/tracing.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
 #include "gpu/config/gpu_finch_features.h"
+#include "ui/gl/gl_surface.h"
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #include <memory>
 #include <string>
@@ -38,7 +40,6 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
-#include "base/test/bind.h"
 #include "cc/paint/transfer_cache_entry.h"
 #include "gpu/command_buffer/service/service_transfer_cache.h"
 #include "third_party/skia/include/core/SkData.h"
@@ -607,5 +608,45 @@ TEST_F(GpuChannelManagerTest, GetPeakMemoryUsageCalculatedPerSequence) {
   EXPECT_EQ(initial_memory, GetManagersPeakMemoryUsage(sequence_num_1));
   EXPECT_EQ(localized_peak_memory, GetManagersPeakMemoryUsage(sequence_num_2));
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Covers the user journey where a GPU startup task (such as GPU memory
+// ablation) registers while EGL initialization is deferred during preload and
+// runs exactly once when the first Reveal creates the default offscreen
+// surface, without re-running on subsequent Conceal/Reveal cycles.
+TEST_F(GpuChannelManagerTest, RunsOffscreenSurfaceReadyCallbacksOnce) {
+  scoped_refptr<gl::GLSurface> original_surface =
+      channel_manager()->default_offscreen_surface();
+  ASSERT_NE(original_surface, nullptr);
+
+  channel_manager()->SetDefaultOffscreenSurface(nullptr);
+  EXPECT_EQ(channel_manager()->default_offscreen_surface(), nullptr);
+
+  int runs = 0;
+  channel_manager()->RunWhenDefaultOffscreenSurfaceReady(
+      base::BindLambdaForTesting([&]() { ++runs; }));
+  EXPECT_EQ(runs, 0);
+
+  channel_manager()->SetDefaultOffscreenSurface(original_surface);
+  EXPECT_EQ(runs, 1);
+
+  channel_manager()->SetDefaultOffscreenSurface(nullptr);
+  channel_manager()->SetDefaultOffscreenSurface(original_surface);
+  EXPECT_EQ(runs, 1);
+}
+
+// Covers the user journey where Cobalt launches directly into a visible state
+// (default offscreen surface already initialized), verifying that a task
+// registered with RunWhenDefaultOffscreenSurfaceReady executes immediately.
+TEST_F(GpuChannelManagerTest,
+       RunsOffscreenSurfaceReadyImmediatelyWhenAlreadySet) {
+  ASSERT_NE(channel_manager()->default_offscreen_surface(), nullptr);
+
+  int runs = 0;
+  channel_manager()->RunWhenDefaultOffscreenSurfaceReady(
+      base::BindLambdaForTesting([&]() { ++runs; }));
+  EXPECT_EQ(runs, 1);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace gpu
