@@ -125,6 +125,9 @@ public class MainActivity extends BaseCobaltActivity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    if (isFinishing()) {
+      return;
+    }
 
     // BaseStarboardBridge.getDisplaySize()/getDisplayDpi() read the DisplayMetrics DisplayUtil
     // caches, which stays null until cacheDefaultDisplay() runs. CobaltActivity does this from
@@ -138,6 +141,10 @@ public class MainActivity extends BaseCobaltActivity {
       BaseStarboardBridge starboardBridge =
           createStarboardBridge(getArgsWithDeepLink(getArgs(), startDeepLink), startDeepLink);
       ((BaseStarboardBridge.HostApplication) getApplication()).setStarboardBridge(starboardBridge);
+      notifyActivityCreate(starboardBridge);
+      if (isFinishing()) {
+        return;
+      }
     } else if (savedInstanceState == null) {
       // Warm start - Pass the deep link to the running Starboard app.
       getStarboardBridge().handleDeepLink(startDeepLink);

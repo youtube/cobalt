@@ -241,6 +241,9 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
       StarboardBridge starboardBridge = createStarboardBridge(getArgs(), mStartDeepLink);
       ((StarboardBridge.HostApplication) getApplication()).setStarboardBridge(starboardBridge);
       starboardBridge.onActivityCreate(this);
+      if (isFinishing()) {
+        return;
+      }
     } else {
       // Warm start - Pass the deep link to the running Starboard app.
       if (savedInstanceState == null) {
@@ -529,9 +532,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    if (isFinishing()) {
+      return;
+    }
 
     setupStartupGuard();
     createContent(savedInstanceState);
+    if (isFinishing()) {
+      return;
+    }
 
     NetworkChangeNotifier.init();
     NetworkChangeNotifier.setAutoDetectConnectivityState(true);
