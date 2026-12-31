@@ -249,6 +249,7 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
   void OnBufferingStateChange(BufferingState state);
 
   void NotifyError(PipelineStatus status);
+  void DeliverPendingCapabilityChangedError();
   void OnConcealFallbackSuspend();
 
   State state_;
@@ -358,6 +359,8 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
 
   // TODO: b/508699637 - Check if HDR is supported.
   gfx::ColorSpace color_space_ = gfx::ColorSpace::CreateSRGB();
+
+  std::optional<std::string> pending_capability_changed_error_;
 
   // Message to signal a capability changed error.
   // "MEDIA_ERR_CAPABILITY_CHANGED" must be in the error message to be
