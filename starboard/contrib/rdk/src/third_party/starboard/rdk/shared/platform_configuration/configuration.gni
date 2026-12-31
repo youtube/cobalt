@@ -40,3 +40,6 @@ if (is_starboard) {
   sb_evergreen_compatible_use_libunwind = true
   starboard_level_final_executable_type = "shared_library"
 }
+
+platform_tests_path =
+    "$rdk_starboard_root/third_party/starboard/rdk/shared:starboard_platform_tests($starboard_toolchain)"

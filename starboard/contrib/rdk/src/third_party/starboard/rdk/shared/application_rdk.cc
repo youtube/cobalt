@@ -32,6 +32,7 @@
 
 #include "starboard/common/log.h"
 #include "starboard/common/string_util.h"
+#include "starboard/common/time.h"
 #include "starboard/event.h"
 #include "starboard/speech_synthesis.h"
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
@@ -441,33 +442,26 @@ void ApplicationRdk::ScheduleMemoryUsageCheck(int64_t delay) {
 }
 
 int64_t ApplicationRdk::CheckMemoryUsage() {
-  static const int64_t kCPUMemoryPressureLimit = ([]() -> int64_t {
-    const char* env = std::getenv("COBALT_CPU_MEM_PRESSURE_IN_MB");
-    // For C25, default memory pressure threshold was 400 MB, but has been
-    // increased for C26 to provide more headroom.
-    int64_t limit_in_mb = SB_INT64_C(500);
-    if( env ) {
-      int64_t t = strtol(env, nullptr, 0);
-      if ( t >= 0 )
-        limit_in_mb = t;
-    }
-    int64_t total_in_bytes = SbSystemGetTotalCPUMemory();
-    return std::min(total_in_bytes, limit_in_mb * 1024 * 1024);
-  })();
+  static const int64_t kCPUMemoryPressureLimit =
+      rdk::ComputeMemoryPressureLimitBytes(
+          std::getenv("COBALT_CPU_MEM_PRESSURE_IN_MB"),
+          SbSystemGetTotalCPUMemory());
 
   if (!kCPUMemoryPressureLimit)
     return std::numeric_limits<int64_t>::max();
 
   int64_t usage_in_bytes = SbSystemGetUsedCPUMemory();
-  if (kCPUMemoryPressureLimit < usage_in_bytes) {
+  const rdk::MemoryPressureDecision decision = rdk::EvaluateMemoryPressure(
+      usage_in_bytes, kCPUMemoryPressureLimit, CurrentMonotonicTime(),
+      &memory_pressure_state_);
+  if (decision.should_release_memory) {
     SB_LOG(INFO) << "Triggering memory pressure event. Current CPU mem. usage: "
                  << uint64_t(usage_in_bytes / 1024) << " kb, pressure limit: "
                  << uint64_t(kCPUMemoryPressureLimit / 1024) << " kb.";
     ReleaseMemory();
-    return 5 * kSbTimeSecond;
   }
 
-  return kSbTimeSecond;
+  return decision.next_check_delay_us;
 }
 
 void ApplicationRdk::InjectAccessibilitySettingsChanged() {
