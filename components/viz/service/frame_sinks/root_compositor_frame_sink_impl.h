@@ -144,6 +144,8 @@ class VIZ_SERVICE_EXPORT RootCompositorFrameSinkImpl
     return external_begin_frame_source_.get();
   }
 #if BUILDFLAG(IS_COBALT)
+  void SetGlobalThrottleInterval(
+      const std::optional<base::TimeDelta>& global_throttle_interval);
   bool using_buffered_swap_begin_frame_source_for_testing() const {
     return using_buffered_swap_begin_frame_source_;
   }

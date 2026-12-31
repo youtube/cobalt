@@ -58,12 +58,19 @@ class GL_EXPORT CobaltBufferedPresentationPacer {
 
   // Sets an authoritative display VSync interval reported by the platform
   // (e.g., Android Display refresh rate). When positive, takes precedence over
-  // the 50/60 Hz blocking-swap cadence estimator.
+  // the blocking-swap cadence estimator.
   void SetAuthoritativeVSyncInterval(base::TimeDelta interval);
 
-  // Records a successful SwapBuffers ACK timestamp to estimate 50 Hz vs. 60 Hz
+  // Sets the EGL swap interval (refreshes per swap) used while VSync is
+  // enabled so initial nominal pacing and estimated hardware VSync intervals
+  // scale proportionally when swap interval >= 2.
+  void SetSwapInterval(int swap_interval);
+
+  // Records a successful SwapBuffers ACK timestamp and GPU thread busy time
+  // (from begin paint / pre-swap to swap completion) to estimate display
   // cadence when no authoritative display VSync interval has been supplied.
-  void ObserveSwapAck(base::TimeTicks swap_ack_time);
+  void ObserveSwapAck(base::TimeTicks swap_ack_time,
+                      base::TimeDelta gpu_busy_time);
 
   // Resets dynamic swap/presentation tracking when the GL context changes.
   // Preserves any authoritative display VSync interval.
@@ -105,12 +112,16 @@ class GL_EXPORT CobaltBufferedPresentationPacer {
 
  private:
   void OnDeferredCheckFired();
+  void ReclampDeferredCheckIfNeeded();
 
   raw_ptr<const base::TickClock> tick_clock_ =
       base::DefaultTickClock::GetInstance();
   scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
   base::TimeDelta authoritative_vsync_interval_;
+  int swap_interval_ = 1;
   base::TimeTicks last_swap_ack_time_;
+  base::TimeTicks last_blocking_swap_ack_time_;
+  int consecutive_fast_swaps_ = 0;
   base::circular_deque<base::TimeDelta> recent_swap_deltas_;
   base::circular_deque<base::TimeDelta> recent_unsupported_deltas_;
   base::TimeDelta estimated_vsync_interval_;

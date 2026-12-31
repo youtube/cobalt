@@ -21,6 +21,7 @@
 #include "base/check.h"
 #include "base/containers/contains.h"
 #include "base/functional/bind.h"
+#include "base/numerics/safe_conversions.h"
 
 namespace viz {
 namespace {
@@ -46,9 +47,18 @@ bool CheckBeginFrameContinuity(BeginFrameObserver* observer,
 
 base::TimeTicks SnapIntoCushion(base::TimeTicks frame_time,
                                 base::TimeTicks now,
-                                base::TimeDelta interval) {
-  const base::TimeDelta max_cushion =
-      interval * CobaltBufferedSwapBeginFrameSource::kMaxBufferedSwapFrames;
+                                base::TimeDelta interval,
+                                base::TimeDelta max_cushion) {
+  if (max_cushion.is_zero()) {
+    // Under global throttling below display refresh rate, pre-fill cushion is
+    // disabled so the first frame dispatches immediately at |now| (preserving
+    // phase alignment for small jitter) without queuing an immediate burst.
+    if (now - frame_time >= interval) {
+      const int64_t missed_intervals = (now - frame_time) / interval;
+      frame_time += missed_intervals * interval;
+    }
+    return frame_time;
+  }
   if (now - frame_time > max_cushion) {
     // The EGL back-buffer cushion drained completely (either after an idle
     // period or a multi-frame stall). Advance by whole VSync intervals back
@@ -79,19 +89,58 @@ CobaltBufferedSwapBeginFrameSource::CobaltBufferedSwapBeginFrameSource(
 CobaltBufferedSwapBeginFrameSource::~CobaltBufferedSwapBeginFrameSource() =
     default;
 
+// static
+base::TimeDelta
+CobaltBufferedSwapBeginFrameSource::SnapMinimumFrameIntervalToVsync(
+    base::TimeDelta min_interval,
+    base::TimeDelta vsync_interval) {
+  if (!min_interval.is_positive() || !vsync_interval.is_positive()) {
+    return base::TimeDelta();
+  }
+  const int refreshes_per_frame =
+      base::ClampRound(min_interval / vsync_interval);
+  return refreshes_per_frame > 1 ? vsync_interval * refreshes_per_frame
+                                 : base::TimeDelta();
+}
+
 base::TimeTicks CobaltBufferedSwapBeginFrameSource::CurrentTimeTicks() const {
   return tick_clock_->NowTicks();
 }
 
+base::TimeDelta CobaltBufferedSwapBeginFrameSource::ActiveThrottledInterval()
+    const {
+  if (!global_throttle_interval_.has_value()) {
+    return base::TimeDelta();
+  }
+  const base::TimeDelta raw_vsync =
+      vsync_interval_.is_positive() ? vsync_interval_
+                                    : BeginFrameArgs::DefaultInterval();
+  return SnapMinimumFrameIntervalToVsync(*global_throttle_interval_, raw_vsync);
+}
+
 base::TimeDelta CobaltBufferedSwapBeginFrameSource::EffectiveInterval() const {
-  const base::TimeDelta interval = max_vrr_interval_.value_or(vsync_interval_);
-  return interval.is_positive() ? interval : BeginFrameArgs::DefaultInterval();
+  const base::TimeDelta raw_interval =
+      max_vrr_interval_.value_or(vsync_interval_);
+  const base::TimeDelta base_interval =
+      raw_interval.is_positive() ? raw_interval
+                                 : BeginFrameArgs::DefaultInterval();
+  const base::TimeDelta throttled = ActiveThrottledInterval();
+  return throttled.is_positive() ? std::max(base_interval, throttled)
+                                 : base_interval;
+}
+
+base::TimeDelta CobaltBufferedSwapBeginFrameSource::EffectiveMaxCushion()
+    const {
+  if (ActiveThrottledInterval().is_positive()) {
+    return base::TimeDelta();
+  }
+  return EffectiveInterval() * kMaxBufferedSwapFrames;
 }
 
 base::TimeTicks CobaltBufferedSwapBeginFrameSource::ComputeNextFrameTime(
     base::TimeTicks now) const {
   const base::TimeDelta interval = EffectiveInterval();
-  const base::TimeDelta max_cushion = interval * kMaxBufferedSwapFrames;
+  const base::TimeDelta max_cushion = EffectiveMaxCushion();
   const base::TimeTicks min_valid_ticks =
       base::TimeTicks() + base::Microseconds(1);
 
@@ -101,7 +150,7 @@ base::TimeTicks CobaltBufferedSwapBeginFrameSource::ComputeNextFrameTime(
   }
 
   const base::TimeTicks next_frame_time =
-      SnapIntoCushion(last_frame_time_ + interval, now, interval);
+      SnapIntoCushion(last_frame_time_ + interval, now, interval, max_cushion);
   return std::max(min_valid_ticks, next_frame_time);
 }
 
@@ -289,6 +338,27 @@ void CobaltBufferedSwapBeginFrameSource::SetMaxVrrInterval(
   ReclampArmedTimerIfNeeded();
 }
 
+void CobaltBufferedSwapBeginFrameSource::SetGlobalThrottleInterval(
+    const std::optional<base::TimeDelta>& global_throttle_interval) {
+  DCHECK(!global_throttle_interval.has_value() ||
+         !global_throttle_interval->is_negative());
+  global_throttle_interval_ =
+      global_throttle_interval && global_throttle_interval->is_positive()
+          ? global_throttle_interval
+          : std::nullopt;
+  if (!tick_scheduled_) {
+    return;
+  }
+  const base::TimeTicks now = CurrentTimeTicks();
+  if (!waiting_for_all_observers_ && !scheduled_frame_time_.is_null()) {
+    scheduled_frame_time_ = ComputeNextFrameTime(now);
+    ScheduleTickAt(scheduled_frame_time_);
+  } else if (waiting_for_all_observers_ && !fallback_tick_time_.is_null()) {
+    fallback_tick_time_ = ComputeFallbackTickTime(now);
+    ScheduleTickAt(fallback_tick_time_);
+  }
+}
+
 void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
   if (!tick_scheduled_) {
     return;
@@ -332,7 +402,8 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
     return;
   }
   const base::TimeDelta interval = EffectiveInterval();
-  frame_time = SnapIntoCushion(frame_time, now, interval);
+  frame_time =
+      SnapIntoCushion(frame_time, now, interval, EffectiveMaxCushion());
 
   scheduled_frame_time_ = base::TimeTicks();
   last_frame_time_ = frame_time;

@@ -981,7 +981,7 @@ TEST_F(
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   gfx::PresentationFeedback last_fb;
-  for (int i = 0; i < 17; ++i) {
+  for (int i = 0; i < 9; ++i) {
     base::RunLoop loop;
     {
       GLSurfacePresentationHelper::ScopedSwapBuffers swap(
@@ -990,9 +990,11 @@ TEST_F(
             last_fb = fb;
             loop.Quit();
           }));
+      if (i > 0) {
+        mock_runner->AdvanceMockTickClock(base::Milliseconds(20));
+      }
     }
     loop.Run();
-    mock_runner->AdvanceMockTickClock(base::Milliseconds(20));
   }
   EXPECT_EQ(base::Milliseconds(20), last_fb.interval);
 
@@ -1157,15 +1159,11 @@ TEST_F(GLSurfacePresentationHelperTest,
                                          mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
-  // Calibrate 50 Hz (20 ms) cadence across 17 normal swaps without disjoints.
+  // Calibrate 50 Hz (20 ms) cadence across 8 back-pressured swaps without
+  // disjoints.
   constexpr base::TimeDelta k50HzInterval = base::Milliseconds(20);
   gfx::PresentationFeedback last_fb;
-  for (int i = 0; i < 17; ++i) {
-    if (i > 0) {
-      gpu_ns += 20'000'000;
-      gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-      mock_runner->AdvanceMockTickClock(k50HzInterval);
-    }
+  for (int i = 0; i < 9; ++i) {
     base::RunLoop loop;
     {
       GLSurfacePresentationHelper::ScopedSwapBuffers swap(
@@ -1174,6 +1172,11 @@ TEST_F(GLSurfacePresentationHelperTest,
             last_fb = fb;
             loop.Quit();
           }));
+      if (i > 0) {
+        gpu_ns += 20'000'000;
+        gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+        mock_runner->AdvanceMockTickClock(k50HzInterval);
+      }
     }
     loop.Run();
   }
@@ -1586,26 +1589,84 @@ class FakeSwapIntervalGLSurfaceEGL : public NativeViewGLSurfaceEGL {
   const int swap_interval_;
 };
 
-// Covers platforms where GetVSyncEnabledSwapInterval() > 1 (e.g., swap
-// interval 2): NativeViewGLSurfaceEGL must keep reporting the base 2-buffer
-// count so 60 Hz buffered swap pacing does not activate, and
-// DisableBufferedPacing() must tear down any allocated pacer cleanly.
+// Covers platforms where GetVSyncEnabledSwapInterval() >= 1 vs. 0:
+// swap interval 1 and 2 both advertise 3 buffers and keep buffered pacing
+// active (scaled by swap interval), while swap interval 0 disables it.
 TEST_F(GLSurfacePresentationHelperTest,
-       SwapIntervalTwoKeepsBaseBufferCountAndDisablesBufferedPacing) {
+       SwapIntervalControlsBufferCountAndPresentationPacer) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
 
+  auto surface_interval_0 = base::MakeRefCounted<FakeSwapIntervalGLSurfaceEGL>(
+      display_egl_.get(), /*swap_interval=*/0);
   auto surface_interval_1 = base::MakeRefCounted<FakeSwapIntervalGLSurfaceEGL>(
       display_egl_.get(), /*swap_interval=*/1);
   auto surface_interval_2 = base::MakeRefCounted<FakeSwapIntervalGLSurfaceEGL>(
       display_egl_.get(), /*swap_interval=*/2);
+  EXPECT_EQ(2, surface_interval_0->GetBufferCount());
   EXPECT_EQ(3, surface_interval_1->GetBufferCount());
-  EXPECT_EQ(2, surface_interval_2->GetBufferCount());
+  EXPECT_EQ(3, surface_interval_2->GetBufferCount());
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
+  helper.SetSwapInterval(2);
+  EXPECT_EQ((base::Seconds(1) / 60) * 2,
+            helper.buffered_pacer_for_testing()->EffectiveNominalVSyncInterval());
   helper.DisableBufferedPacing();
   EXPECT_EQ(nullptr, helper.buffered_pacer_for_testing());
+}
+
+// Covers drivers (such as Wayland-EGL / Mali) where eglSwapBuffers completes in
+// < 1 ms because VSync back-pressure blocks inside dequeueBuffer() during GPU
+// paint: OnBeginPaint() to PostSwapBuffers() measures the blocking duration so
+// true 30 Hz VSync locks while unblocked 30 fps overlays are ignored.
+TEST_F(GLSurfacePresentationHelperTest,
+       OnBeginPaintDetectsDequeueBufferBackpressureWithFastSwap) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(10));
+  base::TestMockTimeTaskRunner::ScopedContext scoped_context(mock_runner);
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
+  helper.OnMakeCurrent(context_.get(), surface_.get());
+  ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
+
+  // 1. Source-limited 30 fps overlay: paint+swap takes only 3 ms on 33.33 ms
+  // cadence -> must not lock onto 30 Hz.
+  for (int i = 0; i < 10; ++i) {
+    mock_runner->AdvanceMockTickClock(base::Microseconds(30333));
+    helper.OnBeginPaint();
+    mock_runner->AdvanceMockTickClock(base::Microseconds(2600));
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(&helper,
+                                                         base::DoNothing());
+      mock_runner->AdvanceMockTickClock(base::Microseconds(400));
+    }
+  }
+  EXPECT_EQ(
+      base::Seconds(1) / 60,
+      helper.buffered_pacer_for_testing()->EffectiveNominalVSyncInterval());
+
+  // 2. True 30 Hz VSync with fast 0.4 ms swap and 31 ms dequeueBuffer block in
+  // draw -> locks cleanly to 30 Hz.
+  for (int i = 0; i < 9; ++i) {
+    mock_runner->AdvanceMockTickClock(base::Microseconds(1933));
+    helper.OnBeginPaint();
+    mock_runner->AdvanceMockTickClock(base::Milliseconds(31));
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(&helper,
+                                                         base::DoNothing());
+      mock_runner->AdvanceMockTickClock(base::Microseconds(400));
+    }
+  }
+  EXPECT_EQ(
+      base::Seconds(1) / 30,
+      helper.buffered_pacer_for_testing()->EffectiveNominalVSyncInterval());
 }
 
 }  // namespace

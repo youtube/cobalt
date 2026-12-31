@@ -317,6 +317,9 @@ void SkiaOutputDeviceGL::DoFinishSwapBuffers(const gfx::Size& size,
 SkSurface* SkiaOutputDeviceGL::BeginPaint(
     std::vector<GrBackendSemaphore>* end_semaphores) {
   DCHECK(sk_surface_);
+#if BUILDFLAG(IS_COBALT)
+  gl_surface_->OnBeginPaint();
+#endif  // BUILDFLAG(IS_COBALT)
   return sk_surface_.get();
 }
 

@@ -77,11 +77,25 @@ class VIZ_SERVICE_EXPORT CobaltBufferedSwapBeginFrameSource
   void SetMaxVrrInterval(
       const std::optional<base::TimeDelta>& max_vrr_interval) override;
 
+  // Snaps a platform minimum frame interval to whole display VSync multiples,
+  // returning zero if one frame per refresh is already at or below the cap.
+  static base::TimeDelta SnapMinimumFrameIntervalToVsync(
+      base::TimeDelta min_interval,
+      base::TimeDelta vsync_interval);
+
+  // Applies or clears the global frame-sink throttling interval so buffered
+  // swaps snap to the active display VSync and do not pre-fill bursts after
+  // idle when throttled below display refresh rate.
+  void SetGlobalThrottleInterval(
+      const std::optional<base::TimeDelta>& global_throttle_interval);
+
   void ScheduleTickAtForTesting(base::TimeTicks target_tick_time);
 
  private:
   base::TimeTicks CurrentTimeTicks() const;
+  base::TimeDelta ActiveThrottledInterval() const;
   base::TimeDelta EffectiveInterval() const;
+  base::TimeDelta EffectiveMaxCushion() const;
   base::TimeTicks ComputeNextFrameTime(base::TimeTicks now) const;
   base::TimeTicks ComputeFallbackTickTime(base::TimeTicks now) const;
   bool AllSyncObserversReady() const;
@@ -106,6 +120,7 @@ class VIZ_SERVICE_EXPORT CobaltBufferedSwapBeginFrameSource
   uint64_t next_sequence_number_;
   base::TimeDelta vsync_interval_ = BeginFrameArgs::DefaultInterval();
   std::optional<base::TimeDelta> max_vrr_interval_ = std::nullopt;
+  std::optional<base::TimeDelta> global_throttle_interval_ = std::nullopt;
   base::TimeTicks last_frame_time_;
   base::TimeTicks last_dispatch_time_;
   base::TimeTicks scheduled_frame_time_;

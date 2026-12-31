@@ -549,6 +549,18 @@ void RootCompositorFrameSinkImpl::ForceImmediateDrawAndSwapIfPossible() {
   display_->ForceImmediateDrawAndSwapIfPossible();
 }
 
+#if BUILDFLAG(IS_COBALT)
+void RootCompositorFrameSinkImpl::SetGlobalThrottleInterval(
+    const std::optional<base::TimeDelta>& global_throttle_interval) {
+  if (using_buffered_swap_begin_frame_source_ &&
+      synthetic_begin_frame_source_) {
+    static_cast<CobaltBufferedSwapBeginFrameSource*>(
+        synthetic_begin_frame_source_.get())
+        ->SetGlobalThrottleInterval(global_throttle_interval);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 #if BUILDFLAG(IS_ANDROID)
 void RootCompositorFrameSinkImpl::UpdateRefreshRate(float refresh_rate) {
   if (external_begin_frame_source_)

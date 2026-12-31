@@ -975,5 +975,79 @@ TEST(CobaltBufferedSwapRootSinkTest,
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
+// Covers Starboard platforms enforcing GetMinimumFrameIntervalInMilliseconds()
+// (for example 33 ms -> 30 fps on 60 Hz or 40 ms -> 25 fps on 50 Hz) while
+// CobaltBufferedSwapPacing is active: after idle, Frame 0 must anchor at Now()
+// with zero pre-fill burst, Frame 1 must wait one full throttled interval, and
+// updating VSync to 50 Hz must snap to 40 ms (two 20 ms refreshes) instead of
+// dropping the throttle.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       GlobalThrottleAvoidsPrefillBurstAndAdaptsAcross60HzAnd50Hz) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault([&](const BeginFrameArgs& args) {
+        received.push_back(args);
+        obs_->last_begin_frame_args = args;
+      });
+
+  source_->SetGlobalThrottleInterval(base::Milliseconds(33));
+  source_->AddObserver(obs_.get());
+
+  // Tick 0 after idle must fire at Now() (zero past-anchored pre-fill burst).
+  const base::TimeTicks t0 = task_runner_->NowTicks();
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, received.size());
+  EXPECT_EQ(t0, received[0].frame_time);
+  const base::TimeDelta expected_60hz_throttle =
+      base::Microseconds(kIntervalUs) * 2;
+  EXPECT_EQ(expected_60hz_throttle, received[0].interval);
+  source_->DidFinishFrame(obs_.get());
+
+  // Frame 1 must not burst immediately; it dispatches after 2 * 60 Hz ticks.
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(1u, received.size());
+  task_runner_->FastForwardBy(expected_60hz_throttle);
+  ASSERT_EQ(2u, received.size());
+  EXPECT_EQ(t0 + expected_60hz_throttle, received[1].frame_time);
+  source_->DidFinishFrame(obs_.get());
+
+  // Idle 250 ms (timer at t0 + 2*throttle fires Frame 2 during FastForwardBy)
+  // and switch to 50 Hz (20 ms): 33 ms snaps to 40 ms (2x 20 ms).
+  task_runner_->FastForwardBy(base::Milliseconds(250));
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), base::Milliseconds(20));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  const size_t after_50hz_resume = received.size();
+  const base::TimeTicks frame3_time = received.back().frame_time;
+  EXPECT_EQ(base::Milliseconds(40), received.back().interval);
+  const base::TimeDelta delta_to_next_50hz =
+      (frame3_time + base::Milliseconds(40)) - task_runner_->NowTicks();
+  ASSERT_GT(delta_to_next_50hz, base::TimeDelta());
+  ASSERT_LE(delta_to_next_50hz, base::Milliseconds(40));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->FastForwardBy(delta_to_next_50hz - base::Microseconds(1));
+  EXPECT_EQ(after_50hz_resume, received.size());
+  task_runner_->FastForwardBy(base::Microseconds(1));
+  ASSERT_EQ(after_50hz_resume + 1, received.size());
+  EXPECT_EQ(base::Milliseconds(40), received.back().interval);
+  EXPECT_EQ(base::Milliseconds(40), received.back().frame_time - frame3_time);
+
+  // Switch to 30 Hz (33.33 ms): ClampRound(33/33.33) == 1 -> throttling turns
+  // off and full 2-interval pre-fill cushion resumes cleanly.
+  source_->OnUpdateVSyncParameters(base::TimeTicks(),
+                                   base::Microseconds(33333));
+  task_runner_->FastForwardBy(base::Milliseconds(200));
+  const base::TimeTicks resume_30hz = task_runner_->NowTicks();
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(after_50hz_resume + 2, received.size());
+  EXPECT_EQ(base::Microseconds(33333), received.back().interval);
+  EXPECT_LT(received.back().frame_time, resume_30hz);
+  EXPECT_GE(received.back().frame_time,
+            resume_30hz - base::Microseconds(33333) * 2);
+
+  source_->RemoveObserver(obs_.get());
+}
+
 }  // namespace
 }  // namespace viz

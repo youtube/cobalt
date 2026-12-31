@@ -2402,6 +2402,93 @@ TEST_P(CompositorFrameSinkSupportTest,
               Eq(kThrottledFrameInterval));
 }
 
+#if BUILDFLAG(IS_COBALT)
+// Covers a Starboard device starting with a 33 ms minimum frame interval cap
+// and switching VSync across 60 Hz, 50 Hz, and 30 Hz: SetLastKnownVsync(20 ms)
+// must re-snap the forced throttle to 40 ms (25 fps) instead of dropping it, and
+// 30 Hz VSync must unthrottle once one frame per refresh already meets the cap.
+TEST_P(CompositorFrameSinkSupportTest,
+       ForcedThrottleReSnapsInsteadOfDroppingOn50HzVsync) {
+  FakeExternalBeginFrameSource begin_frame_source(0.f, false);
+  testing::NiceMock<MockCompositorFrameSinkClient> mock_client;
+  auto support = std::make_unique<CompositorFrameSinkSupport>(
+      &mock_client, manager_.get(), kAnotherArbitraryFrameSinkId,
+      /*is_root=*/true);
+  SurfaceId id(kAnotherArbitraryFrameSinkId, local_surface_id_);
+  support->SetBeginFrameSource(&begin_frame_source);
+  support->SetNeedsBeginFrame(true);
+
+  EXPECT_TRUE(support->ThrottleBeginFrame(base::Milliseconds(33),
+                                          /*simple_cadence_only=*/false));
+  // 50 Hz (20 ms): snaps 33 ms -> 40 ms rather than zeroing out throttling.
+  support->SetLastKnownVsync(base::Milliseconds(20));
+  const base::TimeTicks t = base::TimeTicks() + base::Seconds(1);
+  auto make_args = [](uint64_t seq, base::TimeTicks frame_time,
+                      base::TimeDelta interval) {
+    return BeginFrameArgs::Create(BEGINFRAME_FROM_HERE, 0, seq, frame_time,
+                                  frame_time + interval, interval,
+                                  BeginFrameArgs::NORMAL);
+  };
+  // Activate an initial surface so SendNoActiveSurface does not bypass
+  // throttling on subsequent ticks.
+  EXPECT_CALL(mock_client, OnBeginFrame(_, _, _))
+      .WillOnce([&](const BeginFrameArgs& args, const FrameTimingDetailsMap&,
+                    std::vector<ReturnedResource>) {
+        EXPECT_EQ(base::Milliseconds(40), args.interval);
+        support->SubmitCompositorFrame(
+            local_surface_id_, MakeDefaultInteractiveCompositorFrame());
+        GetSurfaceForId(id)->MarkAsDrawn();
+      });
+  begin_frame_source.TestOnBeginFrame(make_args(1, t, base::Milliseconds(20)));
+  testing::Mock::VerifyAndClearExpectations(&mock_client);
+  if (!ShouldAckOnSurfaceActivationWhenInteractive()) {
+    support->SendCompositorFrameAck();
+  }
+
+  EXPECT_CALL(mock_client, OnBeginFrame(_, _, _)).Times(0);
+  begin_frame_source.TestOnBeginFrame(
+      make_args(2, t + base::Milliseconds(20), base::Milliseconds(20)));
+  testing::Mock::VerifyAndClearExpectations(&mock_client);
+
+  EXPECT_CALL(mock_client, OnBeginFrame(_, _, _))
+      .WillOnce([&](const BeginFrameArgs& args, const FrameTimingDetailsMap&,
+                    std::vector<ReturnedResource>) {
+        EXPECT_EQ(base::Milliseconds(40), args.interval);
+        support->SubmitCompositorFrame(
+            local_surface_id_, MakeDefaultInteractiveCompositorFrame());
+        GetSurfaceForId(id)->MarkAsDrawn();
+      });
+  begin_frame_source.TestOnBeginFrame(
+      make_args(3, t + base::Milliseconds(40), base::Milliseconds(20)));
+  testing::Mock::VerifyAndClearExpectations(&mock_client);
+
+  // Switch to 30 Hz (33.33 ms): one frame per refresh already meets the 33 ms
+  // cap, so throttling disables and 30 Hz ticks pass through unthrottled.
+  support->SetLastKnownVsync(base::Hertz(30));
+  EXPECT_CALL(mock_client, OnBeginFrame(_, _, _))
+      .WillOnce([&](const BeginFrameArgs& args, const FrameTimingDetailsMap&,
+                    std::vector<ReturnedResource>) {
+        EXPECT_EQ(base::Hertz(30), args.interval);
+      });
+  begin_frame_source.TestOnBeginFrame(
+      make_args(4, t + base::Milliseconds(80), base::Hertz(30)));
+  testing::Mock::VerifyAndClearExpectations(&mock_client);
+
+  // Return to 60 Hz (16.67 ms): forced throttle recovers automatically to
+  // ~33.33 ms without losing the platform cap.
+  support->SetLastKnownVsync(BeginFrameArgs::DefaultInterval());
+  EXPECT_CALL(mock_client, OnBeginFrame(_, _, _))
+      .WillOnce([&](const BeginFrameArgs& args, const FrameTimingDetailsMap&,
+                    std::vector<ReturnedResource>) {
+        EXPECT_EQ(BeginFrameArgs::DefaultInterval() * 2, args.interval);
+      });
+  begin_frame_source.TestOnBeginFrame(
+      make_args(5, t + base::Milliseconds(120), BeginFrameArgs::DefaultInterval()));
+  testing::Mock::VerifyAndClearExpectations(&mock_client);
+  support->SetNeedsBeginFrame(false);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 INSTANTIATE_TEST_SUITE_P(,
                          CompositorFrameSinkSupportTest,
                          testing::Bool(),

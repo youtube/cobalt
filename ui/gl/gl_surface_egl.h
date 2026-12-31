@@ -109,6 +109,7 @@ class GL_EXPORT NativeViewGLSurfaceEGL : public GLSurfaceEGL,
   EGLTimestampClient* GetEGLTimestampClient() override;
 #if BUILDFLAG(IS_COBALT)
   int GetBufferCount() const override;
+  void OnBeginPaint() override;
 #if BUILDFLAG(IS_ANDROID)
   void SetNominalVSyncInterval(base::TimeDelta interval) override;
 #endif  // BUILDFLAG(IS_ANDROID)

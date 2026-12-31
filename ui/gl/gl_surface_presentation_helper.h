@@ -79,6 +79,8 @@ class GL_EXPORT GLSurfacePresentationHelper {
   void PostSwapBuffers(gfx::SwapResult result);
 #if BUILDFLAG(IS_COBALT)
   void DisableBufferedPacing();
+  void OnBeginPaint();
+  void SetSwapInterval(int swap_interval);
 #if BUILDFLAG(IS_ANDROID)
   void SetNominalVSyncInterval(base::TimeDelta interval);
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -171,6 +173,7 @@ class GL_EXPORT GLSurfacePresentationHelper {
   // timestamps are supported. Declared after |pending_frames_| so teardown
   // cancels deferred checks before frame callbacks run.
   std::unique_ptr<CobaltBufferedPresentationPacer> buffered_pacer_;
+  base::TimeTicks paint_start_time_;
 #endif  // BUILDFLAG(IS_COBALT)
 
   base::WeakPtrFactory<GLSurfacePresentationHelper> weak_ptr_factory_{this};

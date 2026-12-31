@@ -533,8 +533,39 @@ void PreconnectToStartupOrigin(content::BrowserContext* browser_context) {
 // interval.
 constexpr uint32_t kMinimumFrameIntervalVersion = 2;
 
-// Caps the frame rate at the platform's minimum frame interval, as Cobalt 25
-// did.
+base::TimeDelta SnapMinimumFrameIntervalToVsync(
+    base::TimeDelta min_interval,
+    base::TimeDelta vsync_interval) {
+  if (!min_interval.is_positive() || !vsync_interval.is_positive()) {
+    return base::TimeDelta();
+  }
+  const int refreshes_per_frame =
+      base::ClampRound(min_interval / vsync_interval);
+  return refreshes_per_frame > 1 ? vsync_interval * refreshes_per_frame
+                                 : base::TimeDelta();
+}
+
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
+std::optional<base::TimeDelta> GetRawMinimumFrameInterval(
+    const CobaltExtensionGraphicsApi* graphics_extension) {
+  if (!graphics_extension ||
+      graphics_extension->version < kMinimumFrameIntervalVersion ||
+      !graphics_extension->GetMinimumFrameIntervalInMilliseconds) {
+    return std::nullopt;
+  }
+  const float minimum_frame_interval_milliseconds =
+      graphics_extension->GetMinimumFrameIntervalInMilliseconds();
+  if (!std::isfinite(minimum_frame_interval_milliseconds) ||
+      minimum_frame_interval_milliseconds <= 0.0f) {
+    return std::nullopt;
+  }
+  return base::Milliseconds(minimum_frame_interval_milliseconds);
+}
+
+// Caps the frame rate at the platform's minimum frame interval, passing the raw
+// interval so Viz can snap to whole refreshes against the active display rate.
 void ApplyMinimumFrameInterval() {
   const auto* graphics_extension =
       static_cast<const CobaltExtensionGraphicsApi*>(
@@ -543,14 +574,11 @@ void ApplyMinimumFrameInterval() {
       strcmp(graphics_extension->name, kCobaltExtensionGraphicsName) != 0) {
     return;
   }
-  // TODO(b/584412770): Use the display's actual refresh interval. This assumes
-  // 60 Hz, and viz drops the throttle on a display that reports another rate.
-  const std::optional<base::TimeDelta> throttled_frame_interval =
-      GetThrottledFrameInterval(graphics_extension,
-                                viz::BeginFrameArgs::DefaultInterval());
-  if (throttled_frame_interval) {
-    // Caps the frame rate: Chromium sends BeginFrames no more often than this.
-    content::StartThrottlingAllFrameSinks(*throttled_frame_interval);
+  if (const std::optional<base::TimeDelta> min_interval =
+          GetRawMinimumFrameInterval(graphics_extension)) {
+    // Caps the frame rate: Viz snaps this against the active display refresh
+    // interval and throttles BeginFrames accordingly.
+    content::StartThrottlingAllFrameSinks(*min_interval);
   }
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
@@ -558,37 +586,21 @@ void ApplyMinimumFrameInterval() {
 }  // namespace
 
 #if BUILDFLAG(IS_STARBOARD)
-// CFI checks are disabled because this calls a function pointer provided by
-// the Starboard library, which cannot be verified across the DSO boundary.
-NO_SANITIZE("cfi-icall")
 std::optional<base::TimeDelta> GetThrottledFrameInterval(
     const CobaltExtensionGraphicsApi* graphics_extension,
     base::TimeDelta refresh_interval) {
-  if (!graphics_extension ||
-      graphics_extension->version < kMinimumFrameIntervalVersion ||
-      !graphics_extension->GetMinimumFrameIntervalInMilliseconds ||
-      !refresh_interval.is_positive()) {
+  if (!refresh_interval.is_positive()) {
     return std::nullopt;
   }
-  const float minimum_frame_interval_milliseconds =
-      graphics_extension->GetMinimumFrameIntervalInMilliseconds();
-  // A minimum frame interval that is not positive means the platform sets
-  // none.
-  if (!std::isfinite(minimum_frame_interval_milliseconds) ||
-      minimum_frame_interval_milliseconds <= 0.0f) {
+  const std::optional<base::TimeDelta> min_interval =
+      GetRawMinimumFrameInterval(graphics_extension);
+  if (!min_interval) {
     return std::nullopt;
   }
-  // Rounds to the nearest refresh rather than up, so that a value just over a
-  // whole number of refreshes, such as 17 ms at 60 Hz, does not halve the
-  // frame rate.
-  const int refreshes_per_frame =
-      base::ClampRound(base::Milliseconds(minimum_frame_interval_milliseconds) /
-                       refresh_interval);
-  // One frame per refresh is what happens without throttling.
-  if (refreshes_per_frame <= 1) {
-    return std::nullopt;
-  }
-  return refresh_interval * refreshes_per_frame;
+  const base::TimeDelta snapped =
+      SnapMinimumFrameIntervalToVsync(*min_interval, refresh_interval);
+  return snapped.is_positive() ? std::optional<base::TimeDelta>(snapped)
+                               : std::nullopt;
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
 

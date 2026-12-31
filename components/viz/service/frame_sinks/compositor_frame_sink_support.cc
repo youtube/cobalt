@@ -44,6 +44,10 @@
 #include "media/filters/video_cadence_estimator.h"
 #include "mojo/public/cpp/system/platform_handle.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/service/frame_sinks/cobalt_buffered_swap_begin_frame_source.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 // This determines whether the provided time since last interval corresponds
 // to a cadence frame that needs to be rendered.
 bool HasElapsedCadenceInterval(
@@ -258,6 +262,13 @@ void CompositorFrameSinkSupport::SetLastKnownVsync(
     return;
   }
   last_known_vsync_interval_ = vsync_interval;
+#if BUILDFLAG(IS_COBALT)
+  if (forced_begin_frame_interval_.is_positive()) {
+    ThrottleBeginFrame(forced_begin_frame_interval_,
+                       /*simple_cadence_only=*/false);
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   ThrottleBeginFrame(begin_frame_interval_, /*simple_cadence_only=*/true);
 }
 
@@ -265,9 +276,36 @@ bool CompositorFrameSinkSupport::ThrottleBeginFrame(base::TimeDelta interval,
                                                     bool simple_cadence_only) {
   if (!interval.is_positive()) {
     // Remove any existing throttling
+#if BUILDFLAG(IS_COBALT)
+    forced_begin_frame_interval_ = base::TimeDelta();
+#endif  // BUILDFLAG(IS_COBALT)
     begin_frame_interval_ = base::TimeDelta();
     return true;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  if (!simple_cadence_only) {
+    forced_begin_frame_interval_ = interval;
+    if (!last_known_vsync_interval_.is_positive()) {
+      begin_frame_interval_ = interval;
+      return true;
+    }
+    const base::TimeDelta snapped =
+        CobaltBufferedSwapBeginFrameSource::SnapMinimumFrameIntervalToVsync(
+            interval, last_known_vsync_interval_);
+    // Keep exact caller-requested simple cadences (e.g., base::Hertz(5) on
+    // BeginFrameArgs::DefaultInterval()) intact instead of quantizing by a few
+    // microseconds due to integer VSync truncation.
+    begin_frame_interval_ =
+        snapped.is_positive() &&
+                media::VideoCadenceEstimator::HasSimpleCadence(
+                    last_known_vsync_interval_, interval,
+                    kMaxTimeUntilNextGlitch)
+            ? interval
+            : snapped;
+    return true;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (!last_known_vsync_interval_.is_positive() || !simple_cadence_only) {
     // No known vsync interval or forcing throttle interval.
