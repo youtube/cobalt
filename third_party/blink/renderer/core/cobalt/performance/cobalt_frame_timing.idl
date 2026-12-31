@@ -17,6 +17,8 @@
 //   new PerformanceObserver(cb).observe({type: 'cobalt-frame'}).
 // Note: Drops are detectable via frameToken gaps or presentationTime deltas;
 // no synthetic entries are generated for skipped BeginFrames.
+// PerformanceObserverEntryList orders cobalt-frame entries by presentationTime
+// while preserving startTime (BeginMainFrame or draw_start) and duration.
 // Entries are delivered to the local root frame's window only (not to
 // same-process iframes). The main-thread fields require the threaded
 // compositor (ProxyMain); with a single-threaded compositor every entry is
