@@ -49,6 +49,9 @@ GrShaderCache::GrShaderCache(size_t max_cache_size_bytes, Client* client)
 #if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
       defer_disk_writes_(
           base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache)),
+      preserve_unread_on_foreground_purge_(
+          defer_disk_writes_ &&
+          features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get() > 0),
 #endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
         // BUILDFLAG(IS_STARBOARD))
       enable_vk_pipeline_cache_(
@@ -189,6 +192,42 @@ void GrShaderCache::CacheClientIdOnDisk(int32_t client_id) {
   client_ids_to_cache_on_disk_.insert(client_id);
 }
 
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+void GrShaderCache::PurgeMemory(
+    base::MemoryPressureListener::MemoryPressureLevel memory_pressure_level,
+    bool is_backgrounded) {
+  base::AutoLock auto_lock(lock_);
+  size_t original_limit = cache_size_limit_;
+
+  cache_size_limit_ = gpu::UpdateShaderCacheSizeOnMemoryPressure(
+      cache_size_limit_, memory_pressure_level);
+  // Deferred disk writes would be lost with the evicted entries, so write the
+  // pending entries first.
+  if (defer_disk_writes_ && curr_size_bytes_ > cache_size_limit_) {
+    FlushPendingDiskWritesLocked();
+  }
+  if (preserve_unread_on_foreground_purge_ && !is_backgrounded) {
+    // While foreground, keep unread disk-preloaded entries until first read or
+    // background purge so early memory-pressure signals cannot permanently
+    // discard the one-shot disk preload. Already-read and newly-stored entries
+    // are still evicted from LRU to MRU down to |cache_size_limit_|.
+    auto it = store_.rbegin();
+    while (curr_size_bytes_ > cache_size_limit_ && it != store_.rend()) {
+      if (it->second.prefetched_but_not_read) {
+        ++it;
+      } else {
+        DCHECK_GE(curr_size_bytes_, it->second.data->size());
+        curr_size_bytes_ -= it->second.data->size();
+        it = store_.Erase(it);
+      }
+    }
+  } else {
+    EnforceLimits(0u);
+  }
+
+  cache_size_limit_ = original_limit;
+}
+#else
 void GrShaderCache::PurgeMemory(
     base::MemoryPressureListener::MemoryPressureLevel memory_pressure_level) {
   base::AutoLock auto_lock(lock_);
@@ -196,18 +235,12 @@ void GrShaderCache::PurgeMemory(
 
   cache_size_limit_ = gpu::UpdateShaderCacheSizeOnMemoryPressure(
       cache_size_limit_, memory_pressure_level);
-#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
-  // Deferred disk writes would be lost with the evicted entries, so write the
-  // pending entries first.
-  if (defer_disk_writes_ && curr_size_bytes_ > cache_size_limit_) {
-    FlushPendingDiskWritesLocked();
-  }
-#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
-        // BUILDFLAG(IS_STARBOARD))
   EnforceLimits(0u);
 
   cache_size_limit_ = original_limit;
 }
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 bool GrShaderCache::OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
                                  base::trace_event::ProcessMemoryDump* pmd) {
@@ -276,6 +309,16 @@ void GrShaderCache::FlushPendingDiskWrites() {
   }
   base::AutoLock auto_lock(lock_);
   FlushPendingDiskWritesLocked();
+}
+
+void GrShaderCache::FlushAndClear() {
+  if (!defer_disk_writes_) {
+    return;
+  }
+  base::AutoLock auto_lock(lock_);
+  FlushPendingDiskWritesLocked();
+  store_.Clear();
+  curr_size_bytes_ = 0u;
 }
 
 void GrShaderCache::FlushPendingDiskWritesLocked() {

@@ -144,7 +144,9 @@ BASE_FEATURE_PARAM(int,
 
 // Maximum number of shader entries that GpuDiskCacheReadHelper::LoadCache()
 // preloads at startup, most recently used first. Non-positive values disable
-// the cap.
+// the cap and also disable foreground memory-pressure preservation of unread
+// preloaded entries in GrShaderCache::PurgeMemory() so CRITICAL purges remain
+// bounded.
 BASE_FEATURE_PARAM(int,
                    kCobaltGpuShaderDiskCacheMaxPreloadEntries,
                    &kCobaltGpuShaderDiskCache,
