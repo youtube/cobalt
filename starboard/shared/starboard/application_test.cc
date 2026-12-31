@@ -23,6 +23,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "starboard/common/check_op.h"
@@ -87,11 +88,21 @@ void RecordDeliveredEvent(const SbEvent* event) {
   }
 }
 
+const char* LifecycleModeName(bool use_verified_lifecycle) {
+  return use_verified_lifecycle ? "Verified" : "Legacy";
+}
+
 class TestApplication : public Application {
  public:
-  TestApplication() : Application(&RecordDeliveredEvent) {
-    const char* argv[] = {"application_test"};
-    SetCommandLine(1, argv);
+  explicit TestApplication(bool use_verified_lifecycle = false)
+      : Application(&RecordDeliveredEvent) {
+    if (use_verified_lifecycle) {
+      const char* argv[] = {"application_test", "--use_verified_app_lifecycle"};
+      SetCommandLine(2, argv);
+    } else {
+      const char* argv[] = {"application_test"};
+      SetCommandLine(1, argv);
+    }
   }
 
   State CurrentState() const { return state(); }
@@ -247,11 +258,12 @@ TransitionCase Transitions(
 
 class ApplicationTransitionTest
     : public ApplicationTest,
-      public ::testing::WithParamInterface<TransitionCase> {};
+      public ::testing::WithParamInterface<std::tuple<bool, TransitionCase>> {};
 
 TEST_P(ApplicationTransitionTest, DeliversExpectedLifecycleSequence) {
-  const TransitionCase& tc = GetParam();
-  TestApplication app;
+  const bool use_verified = std::get<0>(GetParam());
+  const TransitionCase& tc = std::get<1>(GetParam());
+  TestApplication app(use_verified);
   app.DriveToStateForSetup(tc.initial_state);
 
   const bool keep_running = app.Dispatch(tc.incoming_event);
@@ -267,200 +279,231 @@ TEST_P(ApplicationTransitionTest, DeliversExpectedLifecycleSequence) {
 INSTANTIATE_TEST_SUITE_P(
     AllStateEventPairs,
     ApplicationTransitionTest,
-    ::testing::Values(
-        // From kStateUnstarted
-        Transitions("UnstartedPreload",
-                    Application::kStateUnstarted,
-                    kSbEventTypePreload,
-                    Application::kStateConcealed,
-                    {kSbEventTypePreload}),
-        Transitions("UnstartedStart",
-                    Application::kStateUnstarted,
-                    kSbEventTypeStart,
-                    Application::kStateStarted,
-                    {kSbEventTypeStart}),
-        NoOp("UnstartedBlur", Application::kStateUnstarted, kSbEventTypeBlur),
-        NoOp("UnstartedFocus", Application::kStateUnstarted, kSbEventTypeFocus),
-        NoOp("UnstartedConceal",
-             Application::kStateUnstarted,
-             kSbEventTypeConceal),
-        NoOp("UnstartedReveal",
-             Application::kStateUnstarted,
-             kSbEventTypeReveal),
-        NoOp("UnstartedFreeze",
-             Application::kStateUnstarted,
-             kSbEventTypeFreeze),
-        NoOp("UnstartedUnfreeze",
-             Application::kStateUnstarted,
-             kSbEventTypeUnfreeze),
-        Transitions("UnstartedStop",
-                    Application::kStateUnstarted,
-                    kSbEventTypeStop,
-                    Application::kStateStopped,
-                    {})
-            .WithStopLoop(),
+    ::testing::Combine(
+        ::testing::Bool(),
+        ::testing::Values(
+            // From kStateUnstarted
+            Transitions("UnstartedPreload",
+                        Application::kStateUnstarted,
+                        kSbEventTypePreload,
+                        Application::kStateConcealed,
+                        {kSbEventTypePreload}),
+            Transitions("UnstartedStart",
+                        Application::kStateUnstarted,
+                        kSbEventTypeStart,
+                        Application::kStateStarted,
+                        {kSbEventTypeStart}),
+            NoOp("UnstartedBlur",
+                 Application::kStateUnstarted,
+                 kSbEventTypeBlur),
+            NoOp("UnstartedFocus",
+                 Application::kStateUnstarted,
+                 kSbEventTypeFocus),
+            NoOp("UnstartedConceal",
+                 Application::kStateUnstarted,
+                 kSbEventTypeConceal),
+            NoOp("UnstartedReveal",
+                 Application::kStateUnstarted,
+                 kSbEventTypeReveal),
+            NoOp("UnstartedFreeze",
+                 Application::kStateUnstarted,
+                 kSbEventTypeFreeze),
+            NoOp("UnstartedUnfreeze",
+                 Application::kStateUnstarted,
+                 kSbEventTypeUnfreeze),
+            Transitions("UnstartedStop",
+                        Application::kStateUnstarted,
+                        kSbEventTypeStop,
+                        Application::kStateStopped,
+                        {})
+                .WithStopLoop(),
 
-        // From kStateStarted
-        NoOp("StartedPreload", Application::kStateStarted, kSbEventTypePreload),
-        NoOp("StartedStart", Application::kStateStarted, kSbEventTypeStart),
-        Transitions("StartedBlur",
-                    Application::kStateStarted,
-                    kSbEventTypeBlur,
-                    Application::kStateBlurred,
-                    {kSbEventTypeBlur}),
-        NoOp("StartedFocus", Application::kStateStarted, kSbEventTypeFocus),
-        Transitions("StartedConceal",
-                    Application::kStateStarted,
-                    kSbEventTypeConceal,
-                    Application::kStateConcealed,
-                    {kSbEventTypeBlur, kSbEventTypeConceal}),
-        NoOp("StartedReveal", Application::kStateStarted, kSbEventTypeReveal),
-        Transitions("StartedFreeze",
-                    Application::kStateStarted,
-                    kSbEventTypeFreeze,
-                    Application::kStateFrozen,
-                    {kSbEventTypeBlur, kSbEventTypeConceal, kSbEventTypeFreeze})
-            .WithSuspend(),
-        NoOp("StartedUnfreeze",
-             Application::kStateStarted,
-             kSbEventTypeUnfreeze),
-        Transitions("StartedStop",
-                    Application::kStateStarted,
-                    kSbEventTypeStop,
-                    Application::kStateStopped,
-                    {kSbEventTypeBlur, kSbEventTypeConceal, kSbEventTypeFreeze,
-                     kSbEventTypeStop})
-            .WithStopLoop()
-            .WithSuspend(),
+            // From kStateStarted
+            NoOp("StartedPreload",
+                 Application::kStateStarted,
+                 kSbEventTypePreload),
+            NoOp("StartedStart", Application::kStateStarted, kSbEventTypeStart),
+            Transitions("StartedBlur",
+                        Application::kStateStarted,
+                        kSbEventTypeBlur,
+                        Application::kStateBlurred,
+                        {kSbEventTypeBlur}),
+            NoOp("StartedFocus", Application::kStateStarted, kSbEventTypeFocus),
+            Transitions("StartedConceal",
+                        Application::kStateStarted,
+                        kSbEventTypeConceal,
+                        Application::kStateConcealed,
+                        {kSbEventTypeBlur, kSbEventTypeConceal}),
+            NoOp("StartedReveal",
+                 Application::kStateStarted,
+                 kSbEventTypeReveal),
+            Transitions("StartedFreeze",
+                        Application::kStateStarted,
+                        kSbEventTypeFreeze,
+                        Application::kStateFrozen,
+                        {kSbEventTypeBlur, kSbEventTypeConceal,
+                         kSbEventTypeFreeze})
+                .WithSuspend(),
+            NoOp("StartedUnfreeze",
+                 Application::kStateStarted,
+                 kSbEventTypeUnfreeze),
+            Transitions("StartedStop",
+                        Application::kStateStarted,
+                        kSbEventTypeStop,
+                        Application::kStateStopped,
+                        {kSbEventTypeBlur, kSbEventTypeConceal,
+                         kSbEventTypeFreeze, kSbEventTypeStop})
+                .WithStopLoop()
+                .WithSuspend(),
 
-        // From kStateBlurred
-        NoOp("BlurredPreload", Application::kStateBlurred, kSbEventTypePreload),
-        Transitions("BlurredStart",
-                    Application::kStateBlurred,
-                    kSbEventTypeStart,
-                    Application::kStateStarted,
-                    {kSbEventTypeFocus}),
-        NoOp("BlurredBlur", Application::kStateBlurred, kSbEventTypeBlur),
-        Transitions("BlurredFocus",
-                    Application::kStateBlurred,
-                    kSbEventTypeFocus,
-                    Application::kStateStarted,
-                    {kSbEventTypeFocus}),
-        Transitions("BlurredConceal",
-                    Application::kStateBlurred,
-                    kSbEventTypeConceal,
-                    Application::kStateConcealed,
-                    {kSbEventTypeConceal}),
-        NoOp("BlurredReveal", Application::kStateBlurred, kSbEventTypeReveal),
-        Transitions("BlurredFreeze",
-                    Application::kStateBlurred,
-                    kSbEventTypeFreeze,
-                    Application::kStateFrozen,
-                    {kSbEventTypeConceal, kSbEventTypeFreeze})
-            .WithSuspend(),
-        NoOp("BlurredUnfreeze",
-             Application::kStateBlurred,
-             kSbEventTypeUnfreeze),
-        Transitions("BlurredStop",
-                    Application::kStateBlurred,
-                    kSbEventTypeStop,
-                    Application::kStateStopped,
-                    {kSbEventTypeConceal, kSbEventTypeFreeze, kSbEventTypeStop})
-            .WithStopLoop()
-            .WithSuspend(),
+            // From kStateBlurred
+            NoOp("BlurredPreload",
+                 Application::kStateBlurred,
+                 kSbEventTypePreload),
+            Transitions("BlurredStart",
+                        Application::kStateBlurred,
+                        kSbEventTypeStart,
+                        Application::kStateStarted,
+                        {kSbEventTypeFocus}),
+            NoOp("BlurredBlur", Application::kStateBlurred, kSbEventTypeBlur),
+            Transitions("BlurredFocus",
+                        Application::kStateBlurred,
+                        kSbEventTypeFocus,
+                        Application::kStateStarted,
+                        {kSbEventTypeFocus}),
+            Transitions("BlurredConceal",
+                        Application::kStateBlurred,
+                        kSbEventTypeConceal,
+                        Application::kStateConcealed,
+                        {kSbEventTypeConceal}),
+            NoOp("BlurredReveal",
+                 Application::kStateBlurred,
+                 kSbEventTypeReveal),
+            Transitions("BlurredFreeze",
+                        Application::kStateBlurred,
+                        kSbEventTypeFreeze,
+                        Application::kStateFrozen,
+                        {kSbEventTypeConceal, kSbEventTypeFreeze})
+                .WithSuspend(),
+            NoOp("BlurredUnfreeze",
+                 Application::kStateBlurred,
+                 kSbEventTypeUnfreeze),
+            Transitions("BlurredStop",
+                        Application::kStateBlurred,
+                        kSbEventTypeStop,
+                        Application::kStateStopped,
+                        {kSbEventTypeConceal, kSbEventTypeFreeze,
+                         kSbEventTypeStop})
+                .WithStopLoop()
+                .WithSuspend(),
 
-        // From kStateConcealed
-        NoOp("ConcealedPreload",
-             Application::kStateConcealed,
-             kSbEventTypePreload),
-        Transitions("ConcealedStart",
-                    Application::kStateConcealed,
-                    kSbEventTypeStart,
-                    Application::kStateStarted,
-                    {kSbEventTypeReveal, kSbEventTypeFocus}),
-        NoOp("ConcealedBlur", Application::kStateConcealed, kSbEventTypeBlur),
-        Transitions("ConcealedFocus",
-                    Application::kStateConcealed,
-                    kSbEventTypeFocus,
-                    Application::kStateStarted,
-                    {kSbEventTypeReveal, kSbEventTypeFocus}),
-        NoOp("ConcealedConceal",
-             Application::kStateConcealed,
-             kSbEventTypeConceal),
-        Transitions("ConcealedReveal",
-                    Application::kStateConcealed,
-                    kSbEventTypeReveal,
-                    Application::kStateBlurred,
-                    {kSbEventTypeReveal}),
-        Transitions("ConcealedFreeze",
-                    Application::kStateConcealed,
-                    kSbEventTypeFreeze,
-                    Application::kStateFrozen,
-                    {kSbEventTypeFreeze})
-            .WithSuspend(),
-        NoOp("ConcealedUnfreeze",
-             Application::kStateConcealed,
-             kSbEventTypeUnfreeze),
-        Transitions("ConcealedStop",
-                    Application::kStateConcealed,
-                    kSbEventTypeStop,
-                    Application::kStateStopped,
-                    {kSbEventTypeFreeze, kSbEventTypeStop})
-            .WithStopLoop()
-            .WithSuspend(),
+            // From kStateConcealed
+            NoOp("ConcealedPreload",
+                 Application::kStateConcealed,
+                 kSbEventTypePreload),
+            Transitions("ConcealedStart",
+                        Application::kStateConcealed,
+                        kSbEventTypeStart,
+                        Application::kStateStarted,
+                        {kSbEventTypeReveal, kSbEventTypeFocus}),
+            NoOp("ConcealedBlur",
+                 Application::kStateConcealed,
+                 kSbEventTypeBlur),
+            Transitions("ConcealedFocus",
+                        Application::kStateConcealed,
+                        kSbEventTypeFocus,
+                        Application::kStateStarted,
+                        {kSbEventTypeReveal, kSbEventTypeFocus}),
+            NoOp("ConcealedConceal",
+                 Application::kStateConcealed,
+                 kSbEventTypeConceal),
+            Transitions("ConcealedReveal",
+                        Application::kStateConcealed,
+                        kSbEventTypeReveal,
+                        Application::kStateBlurred,
+                        {kSbEventTypeReveal}),
+            Transitions("ConcealedFreeze",
+                        Application::kStateConcealed,
+                        kSbEventTypeFreeze,
+                        Application::kStateFrozen,
+                        {kSbEventTypeFreeze})
+                .WithSuspend(),
+            NoOp("ConcealedUnfreeze",
+                 Application::kStateConcealed,
+                 kSbEventTypeUnfreeze),
+            Transitions("ConcealedStop",
+                        Application::kStateConcealed,
+                        kSbEventTypeStop,
+                        Application::kStateStopped,
+                        {kSbEventTypeFreeze, kSbEventTypeStop})
+                .WithStopLoop()
+                .WithSuspend(),
 
-        // From kStateFrozen
-        NoOp("FrozenPreload", Application::kStateFrozen, kSbEventTypePreload),
-        Transitions("FrozenStart",
-                    Application::kStateFrozen,
-                    kSbEventTypeStart,
-                    Application::kStateStarted,
-                    {kSbEventTypeUnfreeze, kSbEventTypeReveal,
-                     kSbEventTypeFocus})
-            .WithResume(),
-        NoOp("FrozenBlur", Application::kStateFrozen, kSbEventTypeBlur),
-        Transitions("FrozenFocus",
-                    Application::kStateFrozen,
-                    kSbEventTypeFocus,
-                    Application::kStateStarted,
-                    {kSbEventTypeUnfreeze, kSbEventTypeReveal,
-                     kSbEventTypeFocus})
-            .WithResume(),
-        NoOp("FrozenConceal", Application::kStateFrozen, kSbEventTypeConceal),
-        Transitions("FrozenReveal",
-                    Application::kStateFrozen,
-                    kSbEventTypeReveal,
-                    Application::kStateBlurred,
-                    {kSbEventTypeUnfreeze, kSbEventTypeReveal})
-            .WithResume(),
-        NoOp("FrozenFreeze", Application::kStateFrozen, kSbEventTypeFreeze),
-        Transitions("FrozenUnfreeze",
-                    Application::kStateFrozen,
-                    kSbEventTypeUnfreeze,
-                    Application::kStateConcealed,
-                    {kSbEventTypeUnfreeze})
-            .WithResume(),
-        Transitions("FrozenStop",
-                    Application::kStateFrozen,
-                    kSbEventTypeStop,
-                    Application::kStateStopped,
-                    {kSbEventTypeStop})
-            .WithStopLoop(),
+            // From kStateFrozen
+            NoOp("FrozenPreload",
+                 Application::kStateFrozen,
+                 kSbEventTypePreload),
+            Transitions("FrozenStart",
+                        Application::kStateFrozen,
+                        kSbEventTypeStart,
+                        Application::kStateStarted,
+                        {kSbEventTypeUnfreeze, kSbEventTypeReveal,
+                         kSbEventTypeFocus})
+                .WithResume(),
+            NoOp("FrozenBlur", Application::kStateFrozen, kSbEventTypeBlur),
+            Transitions("FrozenFocus",
+                        Application::kStateFrozen,
+                        kSbEventTypeFocus,
+                        Application::kStateStarted,
+                        {kSbEventTypeUnfreeze, kSbEventTypeReveal,
+                         kSbEventTypeFocus})
+                .WithResume(),
+            NoOp("FrozenConceal",
+                 Application::kStateFrozen,
+                 kSbEventTypeConceal),
+            Transitions("FrozenReveal",
+                        Application::kStateFrozen,
+                        kSbEventTypeReveal,
+                        Application::kStateBlurred,
+                        {kSbEventTypeUnfreeze, kSbEventTypeReveal})
+                .WithResume(),
+            NoOp("FrozenFreeze", Application::kStateFrozen, kSbEventTypeFreeze),
+            Transitions("FrozenUnfreeze",
+                        Application::kStateFrozen,
+                        kSbEventTypeUnfreeze,
+                        Application::kStateConcealed,
+                        {kSbEventTypeUnfreeze})
+                .WithResume(),
+            Transitions("FrozenStop",
+                        Application::kStateFrozen,
+                        kSbEventTypeStop,
+                        Application::kStateStopped,
+                        {kSbEventTypeStop})
+                .WithStopLoop(),
 
-        // From kStateStopped
-        NoOp("StoppedPreload", Application::kStateStopped, kSbEventTypePreload),
-        NoOp("StoppedStart", Application::kStateStopped, kSbEventTypeStart),
-        NoOp("StoppedBlur", Application::kStateStopped, kSbEventTypeBlur),
-        NoOp("StoppedFocus", Application::kStateStopped, kSbEventTypeFocus),
-        NoOp("StoppedConceal", Application::kStateStopped, kSbEventTypeConceal),
-        NoOp("StoppedReveal", Application::kStateStopped, kSbEventTypeReveal),
-        NoOp("StoppedFreeze", Application::kStateStopped, kSbEventTypeFreeze),
-        NoOp("StoppedUnfreeze",
-             Application::kStateStopped,
-             kSbEventTypeUnfreeze),
-        NoOp("StoppedStop", Application::kStateStopped, kSbEventTypeStop)),
-    [](const ::testing::TestParamInfo<TransitionCase>& info) {
-      return info.param.name;
+            // From kStateStopped
+            NoOp("StoppedPreload",
+                 Application::kStateStopped,
+                 kSbEventTypePreload),
+            NoOp("StoppedStart", Application::kStateStopped, kSbEventTypeStart),
+            NoOp("StoppedBlur", Application::kStateStopped, kSbEventTypeBlur),
+            NoOp("StoppedFocus", Application::kStateStopped, kSbEventTypeFocus),
+            NoOp("StoppedConceal",
+                 Application::kStateStopped,
+                 kSbEventTypeConceal),
+            NoOp("StoppedReveal",
+                 Application::kStateStopped,
+                 kSbEventTypeReveal),
+            NoOp("StoppedFreeze",
+                 Application::kStateStopped,
+                 kSbEventTypeFreeze),
+            NoOp("StoppedUnfreeze",
+                 Application::kStateStopped,
+                 kSbEventTypeUnfreeze),
+            NoOp("StoppedStop", Application::kStateStopped, kSbEventTypeStop))),
+    [](const ::testing::TestParamInfo<std::tuple<bool, TransitionCase>>& info) {
+      return std::string(LifecycleModeName(std::get<0>(info.param))) + "_" +
+             std::get<1>(info.param).name;
     });
 
 struct FreezeCallbackCase {
@@ -471,12 +514,14 @@ struct FreezeCallbackCase {
 
 class ApplicationFreezeCallbackTest
     : public ApplicationTest,
-      public ::testing::WithParamInterface<FreezeCallbackCase> {};
+      public ::testing::WithParamInterface<
+          std::tuple<bool, FreezeCallbackCase>> {};
 
 TEST_P(ApplicationFreezeCallbackTest,
        ReportsShouldSuspendOnlyOnRealTransition) {
-  const FreezeCallbackCase& tc = GetParam();
-  TestApplication app;
+  const bool use_verified = std::get<0>(GetParam());
+  const FreezeCallbackCase& tc = std::get<1>(GetParam());
+  TestApplication app(use_verified);
   app.DriveToStateForSetup(tc.initial_state);
   struct FreezeProbe {
     TestApplication* app = nullptr;
@@ -501,22 +546,31 @@ TEST_P(ApplicationFreezeCallbackTest,
 INSTANTIATE_TEST_SUITE_P(
     AllInitialStates,
     ApplicationFreezeCallbackTest,
-    ::testing::Values(
-        FreezeCallbackCase{"FromUnstarted", Application::kStateUnstarted,
-                           false},
-        FreezeCallbackCase{"FromStarted", Application::kStateStarted, true},
-        FreezeCallbackCase{"FromBlurred", Application::kStateBlurred, true},
-        FreezeCallbackCase{"FromConcealed", Application::kStateConcealed, true},
-        FreezeCallbackCase{"FromFrozen", Application::kStateFrozen, false},
-        FreezeCallbackCase{"FromStopped", Application::kStateStopped, false}),
-    [](const ::testing::TestParamInfo<FreezeCallbackCase>& info) {
-      return info.param.name;
+    ::testing::Combine(
+        ::testing::Bool(),
+        ::testing::Values(
+            FreezeCallbackCase{"FromUnstarted", Application::kStateUnstarted,
+                               false},
+            FreezeCallbackCase{"FromStarted", Application::kStateStarted, true},
+            FreezeCallbackCase{"FromBlurred", Application::kStateBlurred, true},
+            FreezeCallbackCase{"FromConcealed", Application::kStateConcealed,
+                               true},
+            FreezeCallbackCase{"FromFrozen", Application::kStateFrozen, false},
+            FreezeCallbackCase{"FromStopped", Application::kStateStopped,
+                               false})),
+    [](const ::testing::TestParamInfo<std::tuple<bool, FreezeCallbackCase>>&
+           info) {
+      return std::string(LifecycleModeName(std::get<0>(info.param))) + "_" +
+             std::get<1>(info.param).name;
     });
 
-TEST_F(ApplicationTest,
+class ApplicationBehaviorTest : public ApplicationTest,
+                                public ::testing::WithParamInterface<bool> {};
+
+TEST_P(ApplicationBehaviorTest,
        StopFromUnstartedRecordsErrorLevelWithoutDeliveringEvents) {
   constexpr int kNonZeroExitCode = 42;
-  TestApplication app;
+  TestApplication app(GetParam());
 
   const bool keep_running =
       app.Dispatch(kSbEventTypeStop, nullptr, nullptr, kNonZeroExitCode);
@@ -527,9 +581,9 @@ TEST_F(ApplicationTest,
   EXPECT_THAT(delivered_events_->types, IsEmpty());
 }
 
-TEST_F(ApplicationTest, StopFromStartedRecordsErrorLevel) {
+TEST_P(ApplicationBehaviorTest, StopFromStartedRecordsErrorLevel) {
   constexpr int kNonZeroExitCode = 7;
-  TestApplication app;
+  TestApplication app(GetParam());
   app.Dispatch(kSbEventTypeStart);
 
   const bool keep_running =
@@ -540,10 +594,11 @@ TEST_F(ApplicationTest, StopFromStartedRecordsErrorLevel) {
   EXPECT_EQ(app.CurrentErrorLevel(), kNonZeroExitCode);
 }
 
-TEST_F(ApplicationTest, RedundantStopWhileStoppedPreservesOriginalErrorLevel) {
+TEST_P(ApplicationBehaviorTest,
+       RedundantStopWhileStoppedPreservesOriginalErrorLevel) {
   constexpr int kInitialExitCode = 7;
   constexpr int kRedundantExitCode = 99;
-  TestApplication app;
+  TestApplication app(GetParam());
   app.Dispatch(kSbEventTypeStart);
   app.Dispatch(kSbEventTypeStop, nullptr, nullptr, kInitialExitCode);
 
@@ -554,10 +609,10 @@ TEST_F(ApplicationTest, RedundantStopWhileStoppedPreservesOriginalErrorLevel) {
   EXPECT_EQ(app.CurrentErrorLevel(), kInitialExitCode);
 }
 
-TEST_F(ApplicationTest, LinkWhileUnstartedIsDeferredUntilStart) {
+TEST_P(ApplicationBehaviorTest, LinkWhileUnstartedIsDeferredUntilStart) {
   constexpr int64_t kArbitraryTimestamp = 12345;
   char deep_link[] = "https://www.youtube.com/tv?v=test";
-  TestApplication app;
+  TestApplication app(GetParam());
 
   app.Dispatch(kSbEventTypeLink, deep_link);
   app.TriggerDispatchStart(kArbitraryTimestamp);
@@ -568,8 +623,9 @@ TEST_F(ApplicationTest, LinkWhileUnstartedIsDeferredUntilStart) {
   EXPECT_EQ(app.CurrentState(), Application::kStateStarted);
 }
 
-TEST_F(ApplicationTest, NonLinkNonLifecycleEventWhileUnstartedIsDropped) {
-  TestApplication app;
+TEST_P(ApplicationBehaviorTest,
+       NonLinkNonLifecycleEventWhileUnstartedIsDropped) {
+  TestApplication app(GetParam());
 
   const bool keep_running = app.Dispatch(kSbEventTypeLowMemory);
 
@@ -578,8 +634,8 @@ TEST_F(ApplicationTest, NonLinkNonLifecycleEventWhileUnstartedIsDropped) {
   EXPECT_EQ(app.CurrentState(), Application::kStateUnstarted);
 }
 
-TEST_F(ApplicationTest, NonLifecycleEventWhileStartedPassesThrough) {
-  TestApplication app;
+TEST_P(ApplicationBehaviorTest, NonLifecycleEventWhileStartedPassesThrough) {
+  TestApplication app(GetParam());
   app.Dispatch(kSbEventTypeStart);
   app.ClearRecordedObservations();
 
@@ -590,8 +646,9 @@ TEST_F(ApplicationTest, NonLifecycleEventWhileStartedPassesThrough) {
   EXPECT_EQ(app.CurrentState(), Application::kStateStarted);
 }
 
-TEST_F(ApplicationTest, ScheduledEventRunsCallbackWithoutCallingEventHandler) {
-  TestApplication app;
+TEST_P(ApplicationBehaviorTest,
+       ScheduledEventRunsCallbackWithoutCallingEventHandler) {
+  TestApplication app(GetParam());
   app.Dispatch(kSbEventTypeStart);
   app.ClearRecordedObservations();
   int callback_calls = 0;
@@ -608,6 +665,13 @@ TEST_F(ApplicationTest, ScheduledEventRunsCallbackWithoutCallingEventHandler) {
   EXPECT_THAT(delivered_events_->types, IsEmpty());
   EXPECT_EQ(app.CurrentState(), Application::kStateStarted);
 }
+
+INSTANTIATE_TEST_SUITE_P(LegacyAndVerified,
+                         ApplicationBehaviorTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return LifecycleModeName(info.param);
+                         });
 
 }  // namespace
 }  // namespace starboard
