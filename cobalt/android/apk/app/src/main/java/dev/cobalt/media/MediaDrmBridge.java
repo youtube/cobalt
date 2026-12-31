@@ -30,7 +30,9 @@ import android.media.NotProvisionedException;
 import android.media.UnsupportedSchemeException;
 import android.os.Build;
 import android.util.Base64;
+import androidx.annotation.GuardedBy;
 import androidx.annotation.RequiresApi;
+import androidx.annotation.VisibleForTesting;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -87,8 +89,15 @@ public class MediaDrmBridge {
   // Added in API 23.
   private static final int MEDIA_DRM_EVENT_SESSION_RECLAIMED = MediaDrm.EVENT_SESSION_RECLAIMED;
 
+  // Guards mNativeMediaDrmBridge check-and-JNI-call pairs across callbacks and
+  // reset in destroy(). Never hold across release()/MediaDrm.close()/MediaCrypto.release().
+  private final Object mNativeBridgeLock = new Object();
+
   private MediaDrm mMediaDrm;
+
+  @GuardedBy("mNativeBridgeLock")
   private long mNativeMediaDrmBridge;
+
   private final UUID mSchemeUUID;
 
   // A session only for the purpose of creating a MediaCrypto object. Created
@@ -176,6 +185,7 @@ public class MediaDrmBridge {
     }
 
     if (!mediaDrmBridge.createMediaCrypto()) {
+      mediaDrmBridge.destroy();
       return null;
     }
 
@@ -208,7 +218,9 @@ public class MediaDrmBridge {
   @CalledByNative
   void destroy() {
     try {
-      mNativeMediaDrmBridge = INVALID_NATIVE_MEDIA_DRM_BRIDGE;
+      synchronized (mNativeBridgeLock) {
+        mNativeMediaDrmBridge = INVALID_NATIVE_MEDIA_DRM_BRIDGE;
+      }
       if (mMediaDrm != null) {
         release();
       }
@@ -361,7 +373,7 @@ public class MediaDrmBridge {
 
   @CalledByNative
   byte[] getMetricsInBase64() {
-    if (Build.VERSION.SDK_INT < 28) {
+    if (Build.VERSION.SDK_INT < 28 || mMediaDrm == null) {
       return null;
     }
     byte[] metrics;
@@ -385,18 +397,25 @@ public class MediaDrmBridge {
 
   private MediaDrmBridge(String keySystem, UUID schemeUUID, long nativeMediaDrmBridge)
       throws android.media.UnsupportedSchemeException {
+    this(keySystem, schemeUUID, nativeMediaDrmBridge, new MediaDrm(schemeUUID));
+  }
+
+  @VisibleForTesting
+  MediaDrmBridge(String keySystem, UUID schemeUUID, long nativeMediaDrmBridge, MediaDrm mediaDrm) {
     mSchemeUUID = schemeUUID;
-    mMediaDrm = new MediaDrm(schemeUUID);
+    mMediaDrm = mediaDrm;
 
     // Get info of hdcp connection
     if (Build.VERSION.SDK_INT >= 29) {
       getConnectedHdcpLevelInfoV29(mMediaDrm);
     }
 
-    mNativeMediaDrmBridge = nativeMediaDrmBridge;
-    if (!isNativeMediaDrmBridgeValid()) {
-      throw new IllegalArgumentException(
-          String.format("Invalid nativeMediaDrmBridge value: |%d|.", nativeMediaDrmBridge));
+    synchronized (mNativeBridgeLock) {
+      mNativeMediaDrmBridge = nativeMediaDrmBridge;
+      if (!isNativeMediaDrmBridgeValid()) {
+        throw new IllegalArgumentException(
+            String.format("Invalid nativeMediaDrmBridge value: |%d|.", nativeMediaDrmBridge));
+      }
     }
 
     mMediaDrm.setOnEventListener(
@@ -429,15 +448,21 @@ public class MediaDrmBridge {
               byte[] sessionId,
               List<MediaDrm.KeyStatus> keyInformation,
               boolean hasNewUsableKey) {
-            MediaDrmBridgeJni.get()
-                .onKeyStatusChange(
-                    mNativeMediaDrmBridge,
-                    sessionId,
-                    keyInformation.stream()
-                        .map(
-                            keyStatus ->
-                                new KeyStatus(keyStatus.getKeyId(), keyStatus.getStatusCode()))
-                        .toArray(KeyStatus[]::new));
+            synchronized (mNativeBridgeLock) {
+              if (!isNativeMediaDrmBridgeValid()) {
+                return;
+              }
+
+              MediaDrmBridgeJni.get()
+                  .onKeyStatusChange(
+                      mNativeMediaDrmBridge,
+                      sessionId,
+                      keyInformation.stream()
+                          .map(
+                              keyStatus ->
+                                  new KeyStatus(keyStatus.getKeyId(), keyStatus.getStatusCode()))
+                          .toArray(KeyStatus[]::new));
+            }
           }
         },
         null);
@@ -500,14 +525,17 @@ public class MediaDrmBridge {
 
   private void onSessionMessage(
       int ticket, final byte[] sessionId, final MediaDrm.KeyRequest request) {
-    if (!isNativeMediaDrmBridgeValid()) {
-      return;
+    synchronized (mNativeBridgeLock) {
+      if (!isNativeMediaDrmBridgeValid()) {
+        return;
+      }
+
+      int requestType = request.getRequestType();
+
+      MediaDrmBridgeJni.get()
+          .onSessionMessage(
+              mNativeMediaDrmBridge, ticket, sessionId, requestType, request.getData());
     }
-
-    int requestType = request.getRequestType();
-
-    MediaDrmBridgeJni.get()
-        .onSessionMessage(mNativeMediaDrmBridge, ticket, sessionId, requestType, request.getData());
   }
 
   /**
@@ -699,6 +727,19 @@ public class MediaDrmBridge {
       throw new IllegalStateException("Called release with null mMediaDrm.");
     }
 
+    // Detach listeners before teardown because MediaDrm.close() does not clear its internal
+    // listener map; use API-24-compatible setOn*Listener(null) (clearOn*Listener requires API 29).
+    try {
+      mMediaDrm.setOnEventListener(null);
+    } catch (Exception e) {
+      Log.e(TAG, "Failed to clear MediaDrm event listener: ", e);
+    }
+    try {
+      mMediaDrm.setOnKeyStatusChangeListener((MediaDrm.OnKeyStatusChangeListener) null, null);
+    } catch (Exception e) {
+      Log.e(TAG, "Failed to clear MediaDrm key status listener: ", e);
+    }
+
     // Close all open sessions.
     for (ByteBuffer sessionIdByteBuffer : mSessionIds.keySet()) {
       byte[] sessionId = sessionIdByteBuffer.array();
@@ -715,19 +756,30 @@ public class MediaDrmBridge {
     }
     mSessionIds.clear();
 
-    // Close mMediaCryptoSession if it's open.
-    if (mMediaCryptoSession != null) {
-      closeMediaDrmSession(mMediaCryptoSession);
-      mMediaCryptoSession = null;
-    }
-
-    if (mMediaDrm != null) {
-      if (Build.VERSION.SDK_INT >= 28) {
-        closeMediaDrmV28(mMediaDrm);
-      } else {
-        releaseMediaDrmDeprecated(mMediaDrm);
+    // Release mMediaCrypto before closing mMediaCryptoSession and mMediaDrm so ICryptoPlugin drops
+    // its reference to the crypto session before the session and MediaDrm are torn down.
+    try {
+      if (mMediaCrypto != null) {
+        MediaCrypto mediaCrypto = mMediaCrypto;
+        mMediaCrypto = null;
+        mediaCrypto.release();
       }
-      mMediaDrm = null;
+    } finally {
+      // Close mMediaCryptoSession if it's open.
+      if (mMediaCryptoSession != null) {
+        closeMediaDrmSession(mMediaCryptoSession);
+        mMediaCryptoSession = null;
+      }
+
+      if (mMediaDrm != null) {
+        MediaDrm mediaDrm = mMediaDrm;
+        mMediaDrm = null;
+        if (Build.VERSION.SDK_INT >= 28) {
+          closeMediaDrmV28(mediaDrm);
+        } else {
+          releaseMediaDrmDeprecated(mediaDrm);
+        }
+      }
     }
   }
 
@@ -775,6 +827,7 @@ public class MediaDrmBridge {
     }
   }
 
+  @GuardedBy("mNativeBridgeLock")
   private boolean isNativeMediaDrmBridgeValid() {
     return mNativeMediaDrmBridge != INVALID_NATIVE_MEDIA_DRM_BRIDGE;
   }
