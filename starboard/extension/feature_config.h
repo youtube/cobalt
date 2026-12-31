@@ -184,6 +184,16 @@ STARBOARD_FEATURE(kRestartPlaybackOnAudioThresholdGrowth,
                   "RestartPlaybackOnAudioThresholdGrowth",
                   true)
 
+// If enabled, MediaCodecVideoDecoder uses the non-initial preroll (1 frame, no
+// timeout) instead of the initial preroll (8 frames by default, 250 ms timeout)
+// after any seek that follows written inputs. Otherwise, seeks that flush the
+// codec in a playback starting at 0, and seeks into the first GOP, are mistaken
+// for the initial preroll. The cold start preroll is unchanged.
+// TODO: b/595743715 - Remove this flag once the experiment is complete.
+STARBOARD_FEATURE(kUseNonInitialPrerollAfterSeek,
+                  "UseNonInitialPrerollAfterSeek",
+                  false)
+
 // By default, stub audio decoder is disabled.
 STARBOARD_FEATURE(kUseStubAudioDecoder, "UseStubAudioDecoder", false)
 
