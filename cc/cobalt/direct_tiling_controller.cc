@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -366,6 +367,7 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
       host_impl_->tile_manager_.HasPendingCheckerInvalidations() &&
       host_impl_->active_tree_ &&
       host_impl_->active_tree_->needs_update_draw_properties()) {
+    base::AutoReset<bool> updating(&is_updating_draw_properties_, true);
     host_impl_->active_tree_->UpdateDrawProperties(
         /*update_tiles=*/false, /*update_image_animation_controller=*/true);
     InvalidateTreeScanCache();
@@ -395,6 +397,10 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
           host_impl_->tile_manager_
               .TakePendingCheckerInvalidationsForDirectPicture();
       if (!direct_settled_checker_images.empty()) {
+        // A tiling can still be caching in texture after its layer returned to
+        // direct quads. Update it now, since the invalidation that would
+        // replace its checkered tiles has just been consumed.
+        host_impl_->active_tree_->set_needs_update_tiles();
         host_impl_->tile_priorities_dirty_ = true;
       }
     } else {

@@ -1993,6 +1993,13 @@ void LayerTreeHostImpl::DidModifyTilePriorities(bool pending_update_tiles) {
     tile_manager_.DidModifyTilePriorities();
   }
 
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_ &&
+      direct_tiling_controller_->is_updating_draw_properties()) {
+    // The enclosing PrepareTiles() updates tiles next, so no request is needed.
+    return;
+  }
+#endif
   client_->SetNeedsPrepareTilesOnImplThread();
 }
 

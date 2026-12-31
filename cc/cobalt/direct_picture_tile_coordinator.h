@@ -89,6 +89,7 @@ class CC_EXPORT DirectPictureTileCoordinator {
   void OnDidFinishRunningAllTileTasks();
   void OnDirectPictureImageUploadsCommitted(
       std::vector<uint32_t> awaited_upload_ids,
+      PaintImageIdFlatSet updated_images,
       bool waited_on_sync_token);
   void OnTileCreated(const Tile* tile);
   void OnTileReleased(Tile::Id tile_id);
