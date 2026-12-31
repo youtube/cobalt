@@ -37,6 +37,7 @@
 #include "media/base/renderer_factory.h"
 #include "media/base/starboard/experimental_features.h"
 #include "media/base/starboard/sbmedia_interface.h"
+#include "media/media_buildflags.h"
 #include "media/mojo/clients/starboard/starboard_renderer_client_factory.h"
 #include "media/starboard/starboard_media_external_memory_allocator.h"
 #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
@@ -102,6 +103,12 @@ std::string GetMimeFromVideoType(const ::media::VideoType& type) {
       return "video/webm; codecs=\"vp9\"";
     case ::media::VideoCodec::kAV1:
       return "video/mp4; codecs=\"av01.0.08M.08\"";
+#if BUILDFLAG(ENABLE_DAV2D_DECODER)
+    // `enable_dav2d_decoder` follows `cobalt_media_enable_av2_support`, which
+    // also makes Starboard accept AV2.
+    case ::media::VideoCodec::kAV2:
+      return "video/mp4; codecs=\"av02.0.08M.08\"";
+#endif  // BUILDFLAG(ENABLE_DAV2D_DECODER)
     default:
       return "";
   }
