@@ -116,7 +116,9 @@ std::ostream& operator<<(std::ostream& os,
             << ", pause_using_audio_track_state="
             << ToString(options.pause_using_audio_track_state)
             << ", restart_on_audio_threshold_growth="
-            << ToString(options.restart_on_audio_threshold_growth) << "}";
+            << ToString(options.restart_on_audio_threshold_growth)
+            << ", tunnel_mode_audio_start_threshold_in_frames="
+            << options.tunnel_mode_audio_start_threshold_in_frames << "}";
 }
 
 class AudioTrackAudioSink::AudioTrackOutThread : public Thread {
@@ -230,6 +232,34 @@ AudioTrackAudioSink::AudioTrackAudioSink(
 
   SB_LOG(INFO) << "Creating audio sink starts at " << start_time_.load()
                << ", options=" << options;
+
+  // AudioFlinger doesn't pull from a streaming AudioTrack that was started,
+  // resumed or restarted after an underrun until it holds the start threshold,
+  // which defaults to the whole buffer. In tunnel mode the audio HAL can hold
+  // a large part of what this sink has written, and the sink only writes frames
+  // it still holds, so after a pause it may be unable to refill the AudioTrack
+  // and playback never resumes.
+  if (tunnel_mode_audio_session_id &&
+      options.tunnel_mode_audio_start_threshold_in_frames > 0 &&
+      options.tunnel_mode_audio_start_threshold_in_frames <
+          last_start_threshold_) {
+    const int result = audio_track_->SetStartThresholdInFrames(
+        options.tunnel_mode_audio_start_threshold_in_frames);
+    if (result > 0) {
+      SB_LOG(INFO) << "Tunnel mode AudioTrack start threshold changed from "
+                   << last_start_threshold_ << " to " << result
+                   << " frames (requested "
+                   << options.tunnel_mode_audio_start_threshold_in_frames
+                   << ").";
+      last_start_threshold_ = result;
+    } else {
+      SB_LOG(WARNING) << "Unable to set the tunnel mode AudioTrack start "
+                         "threshold to "
+                      << options.tunnel_mode_audio_start_threshold_in_frames
+                      << " frames; it stays at " << last_start_threshold_
+                      << ".";
+    }
+  }
 }
 
 AudioTrackAudioSink::~AudioTrackAudioSink() {

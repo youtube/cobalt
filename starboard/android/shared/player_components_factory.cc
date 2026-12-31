@@ -15,6 +15,7 @@
 #include <android/api-level.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -444,6 +445,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         experimental_features.GetBool(kMediaFlushAudioTrackDuringSeek);
     const bool restart_on_audio_threshold_growth = false;
 #endif
+    const int tunnel_mode_audio_start_threshold_in_frames = std::max(
+        0, experimental_features.Get(kMediaTunnelModeAudioStartThresholdFrames)
+               .value_or(0));
+    SB_LOG_IF(INFO, tunnel_mode_audio_start_threshold_in_frames > 0)
+        << "`kMediaTunnelModeAudioStartThresholdFrames` is set to "
+        << tunnel_mode_audio_start_threshold_in_frames << " frames.";
     SB_LOG_IF(INFO, allow_flush_audio_track_during_seek)
         << "`kForceFlushAudioTrackDuringReset` is set to true, force flushing"
         << " audio track during Reset().";
@@ -505,6 +512,9 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           pause_using_audio_track_state;
       sink_options.audio_track_options.restart_on_audio_threshold_growth =
           restart_on_audio_threshold_growth;
+      sink_options.audio_track_options
+          .tunnel_mode_audio_start_threshold_in_frames =
+          tunnel_mode_audio_start_threshold_in_frames;
 
       auto renderer_sink = std::make_unique<AudioRendererSinkAndroid>(
           creation_parameters.audio_stream_info(), sink_options);

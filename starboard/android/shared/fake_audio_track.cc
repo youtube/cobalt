@@ -125,6 +125,16 @@ int FakeAudioTrack::GetStartThresholdInFrames() {
   return start_threshold_;
 }
 
+int FakeAudioTrack::SetStartThresholdInFrames(int start_threshold_in_frames) {
+  std::lock_guard lock(mutex_);
+  ++set_start_threshold_call_count_;
+  if (!start_threshold_settable_) {
+    return -1;
+  }
+  start_threshold_ = start_threshold_in_frames;
+  return start_threshold_;
+}
+
 AudioTrack::PlayState FakeAudioTrack::GetPlayState() {
   std::lock_guard lock(mutex_);
   return play_state_;
@@ -160,6 +170,11 @@ int FakeAudioTrack::pause_and_flush_count() const {
   return pause_and_flush_count_;
 }
 
+int FakeAudioTrack::set_start_threshold_call_count() const {
+  std::lock_guard lock(mutex_);
+  return set_start_threshold_call_count_;
+}
+
 void FakeAudioTrack::set_consumed_frames(int64_t consumed) {
   std::lock_guard lock(mutex_);
   consumed_frames_ = consumed;
@@ -183,6 +198,11 @@ void FakeAudioTrack::set_underrun_count(int count) {
 void FakeAudioTrack::set_start_threshold(int start_threshold) {
   std::lock_guard lock(mutex_);
   start_threshold_ = start_threshold;
+}
+
+void FakeAudioTrack::set_start_threshold_settable(bool settable) {
+  std::lock_guard lock(mutex_);
+  start_threshold_settable_ = settable;
 }
 
 void FakeAudioTrack::simulate_track_recreation(int start_threshold) {

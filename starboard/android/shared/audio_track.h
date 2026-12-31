@@ -104,6 +104,9 @@ class AudioTrack {
   virtual AudioDeviceChange GetAndResetAudioDeviceChange() = 0;
   virtual int GetUnderrunCount() = 0;
   virtual int GetStartThresholdInFrames() = 0;
+  // Returns the start threshold in effect afterwards, or a negative value if
+  // it isn't supported.
+  virtual int SetStartThresholdInFrames(int start_threshold_in_frames) = 0;
   virtual PlayState GetPlayState() = 0;
 };
 

@@ -54,6 +54,7 @@ class FakeAudioTrack : public AudioTrack {
   AudioDeviceChange GetAndResetAudioDeviceChange() override;
   int GetUnderrunCount() override;
   int GetStartThresholdInFrames() override;
+  int SetStartThresholdInFrames(int start_threshold_in_frames) override;
   PlayState GetPlayState() override;
 
   // Test control & inspection methods
@@ -63,6 +64,7 @@ class FakeAudioTrack : public AudioTrack {
   double volume() const;
   PlayState play_state() const;
   int pause_and_flush_count() const;
+  int set_start_threshold_call_count() const;
   std::optional<int> tunnel_mode_audio_session_id() const {
     return tunnel_mode_audio_session_id_;
   }
@@ -71,6 +73,7 @@ class FakeAudioTrack : public AudioTrack {
   void simulate_device_change(bool changed);
   void set_underrun_count(int count);
   void set_start_threshold(int start_threshold);
+  void set_start_threshold_settable(bool settable);
   void simulate_track_recreation(int start_threshold);
   void set_write_error(int error_code);
 
@@ -89,6 +92,8 @@ class FakeAudioTrack : public AudioTrack {
   AudioDeviceChange device_change_ = AudioDeviceChange::kNone;
   int underrun_count_ = 0;
   int start_threshold_ = 1024;
+  bool start_threshold_settable_ = true;
+  int set_start_threshold_call_count_ = 0;
   int write_error_code_ = 0;
 };
 

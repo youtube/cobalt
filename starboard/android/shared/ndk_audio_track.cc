@@ -284,6 +284,11 @@ int NdkAudioTrack::GetStartThresholdInFrames() {
   return AAudio::Stream_GetFramesPerBurst(stream_.get());
 }
 
+int NdkAudioTrack::SetStartThresholdInFrames(int start_threshold_in_frames) {
+  // AAudio has no start threshold.
+  return -1;
+}
+
 AudioTrack::PlayState NdkAudioTrack::GetPlayState() {
   aaudio_stream_state_t state = AAudio::Stream_GetState(stream_.get());
   switch (state) {

@@ -56,6 +56,9 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
     bool allow_audio_writing_on_pause = false;
     bool pause_using_audio_track_state = false;
     bool restart_on_audio_threshold_growth = false;
+    // Tunnel mode only. When > 0, the start threshold of the AudioTrack is
+    // lowered to this many frames.
+    int tunnel_mode_audio_start_threshold_in_frames = 0;
   };
 
   SbAudioSink Create(
