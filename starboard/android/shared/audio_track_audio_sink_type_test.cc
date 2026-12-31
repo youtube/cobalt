@@ -16,6 +16,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -27,6 +28,7 @@
 
 #include "starboard/android/shared/fake_audio_track.h"
 #include "starboard/common/ref_counted.h"
+#include "starboard/common/time.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -44,6 +46,39 @@ AudioTrackAudioSinkType::Options ThresholdGrowthOptions() {
   options.restart_on_audio_threshold_growth = true;
   return options;
 }
+
+AudioTrackAudioSinkType::Options WakeOnStopOptions() {
+  AudioTrackAudioSinkType::Options options;
+  options.wake_audio_thread_on_stop = true;
+  return options;
+}
+
+// A FakeAudioTrack that counts PauseAndFlush() calls in a counter that outlives
+// the track, so that tests can check the calls made while the sink is
+// destroyed.
+class CountingFakeAudioTrack : public FakeAudioTrack {
+ public:
+  CountingFakeAudioTrack(std::atomic<int>* pause_and_flush_count,
+                         std::atomic<int>* play_count)
+      : FakeAudioTrack(/*channels=*/2,
+                       /*sampling_frequency_hz=*/48'000,
+                       kSbMediaAudioSampleTypeFloat32),
+        pause_and_flush_count_(pause_and_flush_count),
+        play_count_(play_count) {}
+
+  void Play() override {
+    ++*play_count_;
+    FakeAudioTrack::Play();
+  }
+  void PauseAndFlush() override {
+    ++*pause_and_flush_count_;
+    FakeAudioTrack::PauseAndFlush();
+  }
+
+ private:
+  std::atomic<int>* const pause_and_flush_count_;
+  std::atomic<int>* const play_count_;
+};
 
 class AudioTrackAudioSinkTest : public ::testing::Test {
  protected:
@@ -775,6 +810,195 @@ TEST_F(AudioTrackAudioSinkTest,
 
   EXPECT_FALSE(error_reported_);
 }
+
+// Tests of |Options::wake_audio_thread_on_stop|.
+class AudioTrackAudioSinkWakeOnStopTest
+    : public AudioTrackAudioSinkTest,
+      public ::testing::WithParamInterface<bool> {
+ protected:
+  std::unique_ptr<AudioTrackAudioSink> CreateSink(
+      AudioTrackAudioSinkType::Options options = {},
+      FakeAudioTrack** out_track = nullptr) {
+    options.wake_audio_thread_on_stop = GetParam();
+    AudioTrackAudioSinkType::Callbacks callbacks{
+        UpdateSourceStatusCB,
+        ConsumeFramesCB,
+        /*error=*/nullptr,
+    };
+    auto track = std::make_unique<CountingFakeAudioTrack>(
+        &pause_and_flush_count_, &play_count_);
+    if (out_track) {
+      *out_track = track.get();
+    }
+    return AudioTrackAudioSink::CreateForTesting(
+        /*channels=*/2, /*sampling_frequency_hz=*/48'000,
+        kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+        /*start_media_time=*/0,
+        /*tunnel_mode_audio_session_id=*/std::nullopt, options,
+        std::move(track), /*context=*/this);
+  }
+
+  void WaitForUpdateSourceStatusCalls(int count) {
+    for (int elapsed_ms = 0;
+         update_source_status_count_ < count && elapsed_ms < 1000;
+         elapsed_ms += 1) {
+      usleep(1'000);
+    }
+    ASSERT_GE(update_source_status_count_, count);
+  }
+
+  std::atomic<int> pause_and_flush_count_ = 0;
+  std::atomic<int> play_count_ = 0;
+  std::atomic<int> update_source_status_count_ = 0;
+};
+
+// A sink that never played and never wrote has nothing to pause and flush when
+// it is destroyed.
+TEST_P(AudioTrackAudioSinkWakeOnStopTest, DestroyUnusedSink) {
+  is_playing_ = false;
+  frames_in_buffer_ = 0;
+  on_update_source_status_ = [this] { ++update_source_status_count_; };
+
+  auto sink = CreateSink();
+  ASSERT_NE(sink, nullptr);
+  ASSERT_NO_FATAL_FAILURE(WaitForUpdateSourceStatusCalls(2));
+
+  sink.reset();
+
+  EXPECT_EQ(play_count_, 0);
+  EXPECT_EQ(pause_and_flush_count_, GetParam() ? 0 : 1);
+}
+
+// A sink that played is still paused and flushed exactly once on destruction.
+TEST_P(AudioTrackAudioSinkWakeOnStopTest, DestroyPlayingSink) {
+  on_update_source_status_ = [this] { ++update_source_status_count_; };
+
+  auto sink = CreateSink();
+  ASSERT_NE(sink, nullptr);
+  for (int elapsed_ms = 0; play_count_ == 0 && elapsed_ms < 1000;
+       elapsed_ms += 1) {
+    usleep(1'000);
+  }
+  ASSERT_EQ(play_count_, 1);
+  ASSERT_NO_FATAL_FAILURE(WaitForUpdateSourceStatusCalls(3));
+
+  sink.reset();
+
+  EXPECT_EQ(play_count_, 1);
+  EXPECT_EQ(pause_and_flush_count_, 1);
+}
+
+// Flush() is handled while the audio out thread is idle, and a sink destroyed
+// right after a flush isn't paused and flushed a second time.
+TEST_P(AudioTrackAudioSinkWakeOnStopTest, FlushThenDestroy) {
+  on_update_source_status_ = [this] { ++update_source_status_count_; };
+
+  auto sink = CreateSink();
+  ASSERT_NE(sink, nullptr);
+  for (int elapsed_ms = 0; play_count_ == 0 && elapsed_ms < 1000;
+       elapsed_ms += 1) {
+    usleep(1'000);
+  }
+  ASSERT_EQ(play_count_, 1);
+
+  // Stop the source before the flush, so that the track isn't played or
+  // written to again after it.
+  is_playing_ = false;
+  frames_in_buffer_ = 0;
+  ASSERT_NO_FATAL_FAILURE(
+      WaitForUpdateSourceStatusCalls(update_source_status_count_ + 2));
+  EXPECT_TRUE(sink->Flush());
+  for (int elapsed_ms = 0; pause_and_flush_count_ == 0 && elapsed_ms < 1000;
+       elapsed_ms += 1) {
+    usleep(1'000);
+  }
+  ASSERT_EQ(pause_and_flush_count_, 1);
+  ASSERT_NO_FATAL_FAILURE(
+      WaitForUpdateSourceStatusCalls(update_source_status_count_ + 2));
+
+  sink.reset();
+
+  EXPECT_EQ(play_count_, 1);
+  EXPECT_EQ(pause_and_flush_count_, GetParam() ? 1 : 2);
+}
+
+// A paused sink that received frames (without ever calling Play()) is still
+// paused and flushed on destruction so queued data is discarded.
+TEST_P(AudioTrackAudioSinkWakeOnStopTest, DestroyPausedSinkThatWrote) {
+  is_playing_ = false;
+  frames_in_buffer_ = 512;
+  AudioTrackAudioSinkType::Options options;
+  options.allow_audio_writing_on_pause = true;
+
+  FakeAudioTrack* track = nullptr;
+  auto sink = CreateSink(options, &track);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_NE(track, nullptr);
+  for (int elapsed_ms = 0; track->written_frames() == 0 && elapsed_ms < 1000;
+       elapsed_ms += 1) {
+    usleep(1'000);
+  }
+  ASSERT_GT(track->written_frames(), 0);
+
+  sink.reset();
+
+  EXPECT_EQ(play_count_, 0);
+  EXPECT_EQ(pause_and_flush_count_, 1);
+}
+
+// Destroying an idle sink doesn't wait for the audio out thread to finish its
+// sleep.
+TEST_F(AudioTrackAudioSinkTest, WakeOnStopDestroysIdleSinkPromptly) {
+  is_playing_ = false;
+  frames_in_buffer_ = 0;
+  std::atomic<int> update_source_status_count = 0;
+  on_update_source_status_ = [&] { ++update_source_status_count; };
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      /*error=*/nullptr,
+  };
+
+  // The audio out thread of an idle sink sleeps 10 ms right after it updates
+  // the source status. Every sink is destroyed just after such an update, so
+  // that without the wakeup each destruction waits for most of the 10 ms. The
+  // median is checked rather than the mean, so that a few destructions delayed
+  // by the scheduler don't fail the test.
+  constexpr int kSinks = 21;
+  std::vector<int64_t> destroy_times_us;
+  for (int i = 0; i < kSinks; ++i) {
+    update_source_status_count = 0;
+    auto sink = AudioTrackAudioSink::CreateForTesting(
+        /*channels=*/2, /*sampling_frequency_hz=*/48'000,
+        kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+        /*start_media_time=*/0,
+        /*tunnel_mode_audio_session_id=*/std::nullopt, WakeOnStopOptions(),
+        std::make_unique<FakeAudioTrack>(/*channels=*/2,
+                                         /*sampling_frequency_hz=*/48'000,
+                                         kSbMediaAudioSampleTypeFloat32),
+        /*context=*/this);
+    ASSERT_NE(sink, nullptr);
+    const int64_t deadline_us = CurrentMonotonicTime() + 1'000'000;
+    while (update_source_status_count == 0 &&
+           CurrentMonotonicTime() < deadline_us) {
+      usleep(100);
+    }
+    ASSERT_GT(update_source_status_count, 0);
+
+    const int64_t start_us = CurrentMonotonicTime();
+    sink.reset();
+    destroy_times_us.push_back(CurrentMonotonicTime() - start_us);
+  }
+  const auto median = destroy_times_us.begin() + kSinks / 2;
+  std::nth_element(destroy_times_us.begin(), median, destroy_times_us.end());
+  EXPECT_LT(*median, 5'000);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         AudioTrackAudioSinkWakeOnStopTest,
+                         ::testing::Bool());
 
 }  // namespace
 }  // namespace starboard
