@@ -49,6 +49,10 @@ inline constexpr char kInitialBufferCapacityHistogram[] =
 inline constexpr char kIsBufferPoolAllocateOnDemandHistogram[] =
     "Cobalt.Media.IsBufferPoolAllocateOnDemand";
 
+// Whether the DRM system supports updating its server certificate.
+inline constexpr char kIsDrmServerCertificateUpdatableHistogram[] =
+    "Cobalt.Media.IsDrmServerCertificateUpdatable";
+
 // Latency of SbAudioSinkCreate(). The first call in the process is recorded
 // separately from later ones.
 inline constexpr char kSbAudioSinkCreateHistogram[] =
@@ -85,6 +89,15 @@ inline constexpr char kSbDrmGenerateSessionUpdateRequestHistogram[] =
 // Latency of SbDrmGetMetrics().
 inline constexpr char kSbDrmGetMetricsHistogram[] =
     "Cobalt.Media.LatencyTiming.SbDrmGetMetrics";
+
+// Latency of SbDrmUpdateServerCertificate().
+inline constexpr char kSbDrmUpdateServerCertificateHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificate";
+
+// Time from the SbDrmUpdateServerCertificate() call until its callback runs,
+// whether or not the update succeeded.
+inline constexpr char kSbDrmUpdateServerCertificateToCallbackHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmUpdateServerCertificateToCallback";
 
 // Latency of SbDrmUpdateSession().
 inline constexpr char kSbDrmUpdateSessionHistogram[] =

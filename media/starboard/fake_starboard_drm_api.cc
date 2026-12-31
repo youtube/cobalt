@@ -40,6 +40,7 @@ SbDrmSystem FakeStarboardDrmApi::CreateSystem(
   ++create_count_;
   context_ = context;
   update_request_callback_ = update_request_callback;
+  server_certificate_updated_callback_ = server_certificate_updated_callback;
   SbDrmSystem drm_system =
       reinterpret_cast<SbDrmSystem>(static_cast<uintptr_t>(next_handle_id_++));
   live_systems_.insert(drm_system);
@@ -86,7 +87,7 @@ void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,
 
 bool FakeStarboardDrmApi::IsServerCertificateUpdatable(SbDrmSystem drm_system) {
   CheckLive(drm_system);
-  return false;
+  return server_certificate_updatable_;
 }
 
 void FakeStarboardDrmApi::UpdateServerCertificate(SbDrmSystem drm_system,
@@ -94,6 +95,10 @@ void FakeStarboardDrmApi::UpdateServerCertificate(SbDrmSystem drm_system,
                                                   const void* certificate,
                                                   int certificate_size) {
   CheckLive(drm_system);
+  server_certificate_tickets_.push_back(ticket);
+  if (on_update_server_certificate_) {
+    on_update_server_certificate_.Run();
+  }
 }
 
 const void* FakeStarboardDrmApi::GetMetrics(SbDrmSystem drm_system, int* size) {
@@ -126,6 +131,17 @@ void FakeStarboardDrmApi::RunSessionUpdateRequestCallback(
       /*error_message=*/nullptr, session_id.data(),
       static_cast<int>(session_id.size()), /*content=*/nullptr,
       /*content_size=*/0, /*url=*/nullptr);
+}
+
+void FakeStarboardDrmApi::RunServerCertificateUpdatedCallback(
+    int ticket,
+    SbDrmStatus status) {
+  CheckLive(last_created_drm_system_);
+  // Tickets are only unique within a DRM system.
+  CHECK_EQ(live_systems_.size(), 1u);
+  server_certificate_updated_callback_(last_created_drm_system_, context_,
+                                       ticket, status,
+                                       /*error_message=*/nullptr);
 }
 
 void FakeStarboardDrmApi::CheckLive(SbDrmSystem drm_system) const {

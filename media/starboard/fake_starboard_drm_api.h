@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "media/starboard/starboard_drm_api.h"
@@ -28,8 +29,9 @@ namespace media {
 
 // Fake StarboardDrmApi for StarboardCdm unit tests. Hands out distinct dummy
 // SbDrmSystem handles that are not backed by a Starboard DRM system, lets tests
-// configure the result of CreateSystem() and GetMetrics(), and only invokes a
-// DRM callback when a test asks it to (see RunSessionUpdateRequestCallback()).
+// configure the result of CreateSystem(), IsServerCertificateUpdatable() and
+// GetMetrics(), and only invokes a DRM callback when a test asks it to (see
+// RunSessionUpdateRequestCallback() and RunServerCertificateUpdatedCallback()).
 // It tracks which handles are live and CHECKs that every call is given one, so
 // that a double, unknown or use-after-destroy call fails the test.
 //
@@ -94,6 +96,15 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     on_close_session_ = std::move(closure);
   }
 
+  void set_server_certificate_updatable(bool updatable) {
+    server_certificate_updatable_ = updatable;
+  }
+
+  // Sets a closure to run inside every UpdateServerCertificate() call.
+  void set_on_update_server_certificate(base::RepeatingClosure closure) {
+    on_update_server_certificate_ = std::move(closure);
+  }
+
   // Configures GetMetrics() to return |metrics| (or nullptr if std::nullopt).
   // When |reported_size_override| is set, writes that value to |*size| instead
   // of |metrics->size()| (for testing invalid/oversized sizes).
@@ -121,11 +132,20 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   }
   int update_session_count() const { return update_session_count_; }
   int close_session_count() const { return close_session_count_; }
+  // The ticket of every UpdateServerCertificate() call, in call order.
+  const std::vector<int>& server_certificate_tickets() const {
+    return server_certificate_tickets_;
+  }
 
   // Answers and consumes the pending GenerateSessionUpdateRequest() call by
   // invoking its callback with a successful license request for |session_id|.
   // The request must belong to the most recently created DRM system.
   void RunSessionUpdateRequestCallback(std::string_view session_id);
+
+  // Invokes the server certificate updated callback of the most recently
+  // created DRM system, which must be the only live one, with |ticket| and
+  // |status|.
+  void RunServerCertificateUpdatedCallback(int ticket, SbDrmStatus status);
 
  private:
   // CHECKs that |drm_system| was created by this object and not destroyed yet.
@@ -135,6 +155,9 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   base::RepeatingClosure on_generate_session_update_request_;
   base::RepeatingClosure on_update_session_;
   base::RepeatingClosure on_close_session_;
+  bool server_certificate_updatable_ = false;
+  base::RepeatingClosure on_update_server_certificate_;
+  std::vector<int> server_certificate_tickets_;
   std::optional<std::string> metrics_;
   std::optional<int> reported_size_override_;
   int next_handle_id_ = 1;
@@ -144,11 +167,13 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   int generate_session_update_request_count_ = 0;
   int update_session_count_ = 0;
   int close_session_count_ = 0;
-  // The DRM system, context and update request callback of the most recent
-  // successful CreateSystem() call.
+  // The DRM system, context, update request callback and server certificate
+  // updated callback of the most recent successful CreateSystem() call.
   SbDrmSystem last_created_drm_system_ = kSbDrmSystemInvalid;
   void* context_ = nullptr;
   SbDrmSessionUpdateRequestFunc update_request_callback_ = nullptr;
+  SbDrmServerCertificateUpdatedFunc server_certificate_updated_callback_ =
+      nullptr;
   struct PendingRequest {
     SbDrmSystem drm_system;
     int ticket;
