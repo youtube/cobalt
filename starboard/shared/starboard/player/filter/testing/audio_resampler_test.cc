@@ -14,11 +14,16 @@
 
 #include "starboard/shared/starboard/player/filter/audio_resampler.h"
 
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
 #include <optional>
 #include <tuple>
 #include <vector>
 
 #include "starboard/common/string.h"
+#include "starboard/shared/starboard/player/filter/interleaved_sinc_resampler.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -151,6 +156,144 @@ INSTANTIATE_TEST_SUITE_P(AudioResamplerTests,
                                  ValuesIn(kSampleRatesToTest),
                                  ValuesIn(kChannelsToTest)),
                          GetTestConfigName);
+
+void RunResamplerAcrossCounterOffset(int source_sample_rate,
+                                     int destination_sample_rate,
+                                     int64_t initial_input_frames) {
+  constexpr int kChannels = 2;
+  constexpr int kNumberOfInputs = 10;
+  constexpr int kSamplesPerInput = 1024;
+
+  std::unique_ptr<AudioResampler> resampler = AudioResampler::CreateForTesting(
+      kSbMediaAudioSampleTypeFloat32, source_sample_rate,
+      kSbMediaAudioSampleTypeFloat32, destination_sample_rate, kChannels,
+      initial_input_frames);
+
+  std::vector<int64_t> input_timestamps;
+  std::vector<DecodedAudio> outputs;
+  int total_input_frames = 0;
+  for (int i = 0; i < kNumberOfInputs; ++i) {
+    int audio_size = kSamplesPerInput * kChannels * sizeof(float);
+    int64_t timestamp = 1'000'000LL * total_input_frames / source_sample_rate;
+    DecodedAudio input(kChannels, kSbMediaAudioSampleTypeFloat32, timestamp,
+                       audio_size);
+    memset(input.data(), 0, audio_size);
+    input_timestamps.push_back(timestamp);
+    total_input_frames += kSamplesPerInput;
+
+    std::optional<DecodedAudio> output = resampler->Resample(std::move(input));
+    if (output.has_value()) {
+      outputs.push_back(std::move(*output));
+    }
+  }
+  std::optional<DecodedAudio> eos_output = resampler->WriteEndOfStream();
+  if (eos_output.has_value()) {
+    outputs.push_back(std::move(*eos_output));
+  }
+
+  ASSERT_EQ(kNumberOfInputs, static_cast<int>(outputs.size()))
+      << "rates=" << source_sample_rate << "->" << destination_sample_rate
+      << " initial_input_frames=" << initial_input_frames;
+  int expected_frames_per_output =
+      static_cast<int>(round(static_cast<double>(kSamplesPerInput) *
+                             destination_sample_rate / source_sample_rate));
+  int total_output_frames = 0;
+  for (size_t i = 0; i < outputs.size(); ++i) {
+    EXPECT_EQ(input_timestamps[i], outputs[i].timestamp());
+    EXPECT_GT(outputs[i].frames(), 0);
+    EXPECT_NEAR(expected_frames_per_output, outputs[i].frames(), 5);
+    total_output_frames += outputs[i].frames();
+  }
+  EXPECT_GT(total_output_frames, 0);
+  EXPECT_NEAR(static_cast<int64_t>(total_input_frames) *
+                  destination_sample_rate / source_sample_rate,
+              total_output_frames, 5);
+}
+
+TEST(AudioResamplerCounterOverflowTest, CrossesInt32Max) {
+  constexpr int64_t kInt32Boundary = (1LL << 31) - 2048;
+  RunResamplerAcrossCounterOffset(44100, 44100, kInt32Boundary);
+  RunResamplerAcrossCounterOffset(48000, 48000, kInt32Boundary);
+  RunResamplerAcrossCounterOffset(44100, 48000, kInt32Boundary);
+  RunResamplerAcrossCounterOffset(48000, 44100, kInt32Boundary);
+  // Also cross INT32_MAX specifically on the output frame counter for non-1:1
+  // ratios.
+  RunResamplerAcrossCounterOffset(44100, 48000,
+                                  (1LL << 31) * 44100LL / 48000LL - 2048);
+  RunResamplerAcrossCounterOffset(48000, 44100,
+                                  (1LL << 31) * 48000LL / 44100LL - 2048);
+}
+
+TEST(AudioResamplerCounterOverflowTest, CrossesUint32Max) {
+  constexpr int64_t kUint32Boundary = (1LL << 32) - 2048;
+  RunResamplerAcrossCounterOffset(44100, 44100, kUint32Boundary);
+  RunResamplerAcrossCounterOffset(48000, 48000, kUint32Boundary);
+  RunResamplerAcrossCounterOffset(44100, 48000, kUint32Boundary);
+  RunResamplerAcrossCounterOffset(48000, 44100, kUint32Boundary);
+  // Also cross UINT32_MAX specifically on the output frame counter for non-1:1
+  // ratios.
+  RunResamplerAcrossCounterOffset(44100, 48000,
+                                  (1LL << 32) * 44100LL / 48000LL - 2048);
+  RunResamplerAcrossCounterOffset(48000, 44100,
+                                  (1LL << 32) * 48000LL / 44100LL - 2048);
+}
+
+TEST(AudioResamplerCounterOverflowTest,
+     InterleavedSincResamplerCrosses32BitBoundaries) {
+  constexpr int kChannels = 2;
+  constexpr int kInputFramesPerBuffer = 1024;
+  constexpr int kBufferSize = 512 + 32;  // kBlockSize + kKernelSize
+  const int64_t kBoundaries[] = {
+      1LL << 31,
+      1LL << 32,
+  };
+  const double kRatios[] = {
+      1.0,
+      44100.0 / 48000.0,
+      48000.0 / 44100.0,
+  };
+
+  std::vector<float> input(kInputFramesPerBuffer * kChannels, 0.0f);
+  for (int64_t boundary : kBoundaries) {
+    for (double ratio : kRatios) {
+      // Cross the boundary on both the input counter (frames_queued_) and the
+      // output counter (frames_resampled_).
+      const int64_t kInitialInputs[] = {
+          boundary - 2048,
+          static_cast<int64_t>(boundary * ratio) - 2048,
+      };
+      for (int64_t initial_input : kInitialInputs) {
+        InterleavedSincResampler resampler(ratio, kChannels);
+        int64_t initial_output =
+            static_cast<int64_t>(round(initial_input / ratio));
+        resampler.AdvanceFrameCountersForTesting(initial_output, initial_input);
+
+        int output_frames_per_iter =
+            static_cast<int>(floor(kInputFramesPerBuffer / ratio));
+        std::vector<float> output(output_frames_per_iter * kChannels, 0.0f);
+
+        // Queue two buffers to cross the 32-bit boundary with kBufferSize
+        // lookahead headroom.
+        resampler.QueueBuffer(input.data(), kInputFramesPerBuffer);
+        resampler.QueueBuffer(input.data(), kInputFramesPerBuffer);
+
+        for (int i = 0; i < 8; ++i) {
+          ASSERT_TRUE(resampler.HasEnoughData(output_frames_per_iter))
+              << "initial_input=" << initial_input << " ratio=" << ratio
+              << " iter=" << i;
+          int expected_cached =
+              static_cast<int>((2 + i) * kInputFramesPerBuffer - kBufferSize -
+                               i * output_frames_per_iter * ratio);
+          EXPECT_NEAR(resampler.GetNumberOfCachedFrames(), expected_cached, 2)
+              << "initial_input=" << initial_input << " ratio=" << ratio
+              << " iter=" << i;
+          resampler.Resample(output.data(), output_frames_per_iter);
+          resampler.QueueBuffer(input.data(), kInputFramesPerBuffer);
+        }
+      }
+    }
+  }
+}
 
 }  // namespace
 

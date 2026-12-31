@@ -20,6 +20,7 @@
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_INTERLEAVED_SINC_RESAMPLER_H_
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,6 +64,12 @@ class InterleavedSincResampler {
   int GetNumberOfCachedFrames() const;
 
   int channels() const { return channel_count_; }
+
+  void AdvanceFrameCountersForTesting(int64_t frames_resampled,
+                                      int64_t frames_queued) {
+    frames_resampled_ += frames_resampled;
+    frames_queued_ += frames_queued;
+  }
 
  private:
   class Buffer : public ::starboard::RefCountedThreadSafe<Buffer> {
@@ -157,8 +164,8 @@ class InterleavedSincResampler {
   int offset_in_frames_ = 0;
 
   // The following two variables are used to calculate EOS and in HasEnoughData.
-  int frames_resampled_ = 0;
-  int frames_queued_ = 0;
+  int64_t frames_resampled_ = 0;
+  int64_t frames_queued_ = 0;
 
   // Pointers to the various regions inside |input_buffer_|.  See the diagram at
   // the top of the .cc file for more information.

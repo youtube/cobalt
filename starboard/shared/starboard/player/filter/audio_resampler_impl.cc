@@ -16,6 +16,8 @@
 #include "starboard/shared/starboard/player/filter/audio_resampler.h"
 // clang-format on
 
+#include <stdint.h>
+
 #include <deque>
 
 #include "starboard/common/check_op.h"
@@ -34,11 +36,23 @@ class AudioResamplerImpl : public AudioResampler {
                      int source_sample_rate,
                      SbMediaAudioSampleType destination_sample_type,
                      int destination_sample_rate,
-                     int channels)
+                     int channels,
+                     int64_t initial_input_frames = 0)
       : destination_sample_type_(destination_sample_type),
         interleaved_resampler_(static_cast<double>(source_sample_rate) /
                                    static_cast<double>(destination_sample_rate),
-                               channels) {}
+                               channels) {
+    SB_DCHECK_GE(initial_input_frames, 0);
+    if (initial_input_frames > 0) {
+      int64_t output_frames = static_cast<int64_t>(round(
+          initial_input_frames / interleaved_resampler_.GetSampleRateRatio()));
+      frames_to_resample_ = initial_input_frames;
+      frames_resampled_ = initial_input_frames;
+      frames_outputted_ = output_frames;
+      interleaved_resampler_.AdvanceFrameCountersForTesting(
+          output_frames, initial_input_frames);
+    }
+  }
 
   std::optional<DecodedAudio> Resample(DecodedAudio buffer) override;
 
@@ -51,9 +65,9 @@ class AudioResamplerImpl : public AudioResampler {
 
   std::deque<DecodedAudio> audio_inputs_;
 
-  size_t frames_to_resample_ = 0;
-  size_t frames_resampled_ = 0;
-  size_t frames_outputted_ = 0;
+  int64_t frames_to_resample_ = 0;
+  int64_t frames_resampled_ = 0;
+  int64_t frames_outputted_ = 0;
 };
 
 }  // namespace
@@ -70,10 +84,24 @@ std::unique_ptr<AudioResampler> AudioResampler::Create(
       destination_sample_rate, channels));
 }
 
+// static
+std::unique_ptr<AudioResampler> AudioResampler::CreateForTesting(
+    SbMediaAudioSampleType source_sample_type,
+    int source_sample_rate,
+    SbMediaAudioSampleType destination_sample_type,
+    int destination_sample_rate,
+    int channels,
+    int64_t initial_input_frames) {
+  return std::unique_ptr<AudioResampler>(new AudioResamplerImpl(
+      source_sample_type, source_sample_rate, destination_sample_type,
+      destination_sample_rate, channels, initial_input_frames));
+}
+
 std::optional<DecodedAudio> AudioResamplerImpl::WriteEndOfStream() {
   double sample_rate_ratio = interleaved_resampler_.GetSampleRateRatio();
-  int out_num_of_frames =
-      round(frames_to_resample_ / sample_rate_ratio) - frames_outputted_;
+  int out_num_of_frames = static_cast<int>(
+      static_cast<int64_t>(round(frames_to_resample_ / sample_rate_ratio)) -
+      frames_outputted_);
   if (out_num_of_frames > 0) {
     SB_DCHECK(!audio_inputs_.empty());
     // If there're frames left in |interleaved_resampler_|, |audio_inputs_|
@@ -119,10 +147,10 @@ std::optional<DecodedAudio> AudioResamplerImpl::Resample(
   // Check if we have enough frames to output.
   DecodedAudio& next_audio_to_output = audio_inputs_.front();
   int num_of_output_frames =
-      static_cast<int>(
-          ceil((frames_resampled_ + next_audio_to_output.frames()) /
-               interleaved_resampler_.GetSampleRateRatio())) -
-      frames_outputted_;
+      static_cast<int>(static_cast<int64_t>(ceil(
+                           (frames_resampled_ + next_audio_to_output.frames()) /
+                           interleaved_resampler_.GetSampleRateRatio())) -
+                       frames_outputted_);
   int channels = next_audio_to_output.channels();
 
   std::optional<DecodedAudio> resampled_audio;

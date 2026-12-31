@@ -15,6 +15,8 @@
 #ifndef STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_RESAMPLER_H_
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_RESAMPLER_H_
 
+#include <stdint.h>
+
 #include <memory>
 #include <optional>
 
@@ -56,6 +58,14 @@ class AudioResampler {
       SbMediaAudioSampleType destination_sample_type,
       int destination_sample_rate,
       int channels);
+
+  static std::unique_ptr<AudioResampler> CreateForTesting(
+      SbMediaAudioSampleType source_sample_type,
+      int source_sample_rate,
+      SbMediaAudioSampleType destination_sample_type,
+      int destination_sample_rate,
+      int channels,
+      int64_t initial_input_frames);
 };
 
 }  // namespace starboard
