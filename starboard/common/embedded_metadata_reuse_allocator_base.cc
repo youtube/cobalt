@@ -29,6 +29,8 @@ namespace starboard {
 
 namespace {
 
+constexpr size_t kPendingFreesInitialCapacity = 16 * 1024;
+
 int ceil_power_2(int i) {
   SB_DCHECK_GE(i, 0);
 
@@ -205,6 +207,9 @@ void EmbeddedMetadataReuseAllocatorBase::Free(void* memory) {
     return;
   }
 
+  if (pending_frees_.capacity() == 0) {
+    pending_frees_.reserve(kPendingFreesInitialCapacity);
+  }
   pending_frees_.push_back(memory);
 
   if (pending_frees_.size() == total_allocated_blocks_) {
@@ -427,9 +432,8 @@ EmbeddedMetadataReuseAllocatorBase::EmbeddedMetadataReuseAllocatorBase(
   if (initial_capacity > 0) {
     FreeBlockSet::iterator iter = ExpandToFit(initial_capacity, kMinAlignment);
     SB_DCHECK(iter != free_blocks_.end());
+    pending_frees_.reserve(kPendingFreesInitialCapacity);
   }
-
-  pending_frees_.reserve(16 * 1024);
 }
 
 EmbeddedMetadataReuseAllocatorBase::~EmbeddedMetadataReuseAllocatorBase() {
