@@ -143,6 +143,26 @@ BASE_FEATURE(kCobaltAllowCriticalMemoryPressureHandlingInForeground,
 BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
              "CobaltSkipSyncGpuChannelWhenHidden",
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled, GeneratedCodeCache doesn't store the compiled code of a Wasm
+// module that is too large to stay in the cache. An older version of the same
+// module, with less code in it, stays usable then.
+BASE_FEATURE(kCobaltSkipOversizedWasmCodeCacheEntries,
+             "CobaltSkipOversizedWasmCodeCacheEntries",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Sets the size of the cache for compiled Wasm code on Android, instead of
+// kGeneratedWasmCodeCacheBytes. The other platforms have a fixed budget for all
+// caches, see CobaltContentBrowserClient::ResolveCacheQuotas().
+BASE_FEATURE(kCobaltWasmCodeCacheSize,
+             "CobaltWasmCodeCacheSize",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltWasmCodeCacheSizeBytes,
+                   &kCobaltWasmCodeCacheSize,
+                   "CobaltWasmCodeCacheSize_bytes",
+                   4194304);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.

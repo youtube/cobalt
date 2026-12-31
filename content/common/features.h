@@ -58,6 +58,9 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kCDPScreenshotNewSurface);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kCobaltAllowCriticalMemoryPressureHandlingInForeground);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipOversizedWasmCodeCacheEntries);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kCobaltWasmCodeCacheSize);
+CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltWasmCodeCacheSizeBytes);
 #endif  // BUILDFLAG(IS_COBALT)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCompositeClipPathAnimation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCodeCacheDeletionWithoutFilter);
