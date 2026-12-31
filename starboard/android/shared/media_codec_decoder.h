@@ -270,6 +270,19 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
 
   std::atomic_bool destroying_{false};
 
+  // Non-empty for audio streams whose codec-specific config (e.g. AAC) is
+  // queued via an input buffer rather than MediaFormat. Kept so Flush() can
+  // queue it again: MediaCodec only keeps such a config across flush() once
+  // it has returned an output buffer or an output format change.
+  std::vector<uint8_t> audio_specific_config_;
+  // Set when the codec config has been queued to the codec, and cleared when
+  // Flush() puts it back into |pending_inputs_|.
+  std::atomic_bool codec_config_queued_{false};
+  // Set once the codec has returned an output buffer or an output format
+  // change after the codec config was queued. From then on the codec keeps the
+  // config across flush(), and Flush() no longer queues it again.
+  std::atomic_bool codec_config_retained_{false};
+
   std::optional<PendingInputToRetry> pending_input_to_retry_;
 
   std::atomic<int32_t> number_of_pending_inputs_{0};
