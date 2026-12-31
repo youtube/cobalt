@@ -565,6 +565,39 @@ TEST_P(MediaCodecDecoderVideoDualThreadsTest,
   EXPECT_EQ(queued[0].pts, 10000);
 }
 
+TEST_P(MediaCodecDecoderVideoDualThreadsTest,
+       FlushConcurrentlyWithCallbacksIsThreadSafe) {
+  std::atomic_bool stop{false};
+  std::thread callback_thread([&] {
+    int index = 0;
+    while (!stop.load()) {
+      codec_->SimulateInputBufferAvailable(index % 4);
+      codec_->SimulateOutputFormatChanged();
+      ++index;
+      std::this_thread::yield();
+    }
+  });
+
+  for (int i = 0; i < 25; ++i) {
+    decoder_->WriteInputBuffers({CreateVideoInputBuffer(i * 1000)});
+    ASSERT_TRUE(decoder_->Flush());
+    EXPECT_EQ(decoder_->GetNumberOfPendingInputs(), 0U);
+  }
+
+  stop.store(true);
+  callback_thread.join();
+
+  // After concurrent callbacks stop, a clean flush leaves the decoder ready
+  // to process new post-flush input normally.
+  ASSERT_TRUE(decoder_->Flush());
+  codec_->ConsumeQueuedInputs();
+  codec_->SimulateInputBufferAvailable(0);
+  auto queued = WriteAndWaitForQueuedInput(/*timestamp=*/99000);
+  ASSERT_EQ(queued.size(), 1U);
+  EXPECT_EQ(queued[0].index, 0);
+  EXPECT_EQ(queued[0].pts, 99000);
+}
+
 INSTANTIATE_TEST_SUITE_P(,
                          MediaCodecDecoderVideoDualThreadsTest,
                          ::testing::Bool(),
