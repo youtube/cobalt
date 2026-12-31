@@ -28,6 +28,24 @@
 
 namespace h5vcc_metrics {
 
+namespace {
+
+bool HasNegativeBucketCount(const base::HistogramSamples& samples) {
+  base::HistogramBase::Sample32 min;
+  int64_t max;
+  base::HistogramBase::Count32 count;
+  for (std::unique_ptr<base::SampleCountIterator> it = samples.Iterator();
+       !it->Done(); it->Next()) {
+    it->Get(&min, &max, &count);
+    if (count < 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 HistogramFetcher::HistogramFetcher() = default;
 HistogramFetcher::~HistogramFetcher() = default;
 
@@ -52,32 +70,47 @@ std::string HistogramFetcher::FetchHistograms(
 
   for (base::HistogramBase* const histogram :
        base::StatisticsRecorder::GetHistograms()) {
-    // Take two snapshots back-to-back because there is no copy constructor
-    // for histogram snapshots and the first snapshot used for the delta
-    // calculation is done in place. The second becomes the baseline for the
-    // next call. A small race window still exists between these two calls.
+    // Take a single snapshot per histogram to avoid the race window between
+    // back-to-back SnapshotSamples() calls.
     auto samples = histogram->SnapshotSamples();
-    auto new_baseline = histogram->SnapshotSamples();
 
-    if (samples->TotalCount() == 0) {
+    if (samples->TotalCount() <= 0) {
+      continue;
+    }
+
+    const uint32_t corruption = histogram->FindCorruption(*samples);
+    if (corruption != base::HistogramBase::NO_INCONSISTENCIES) {
+      DLOG(ERROR) << "Histogram: \"" << histogram->histogram_name()
+                  << "\" has data corruption: " << corruption;
       continue;
     }
 
     const uint64_t histogram_hash = histogram->name_hash();
     auto it = last_histogram_samples_.find(histogram_hash);
 
-    if (it != last_histogram_samples_.end()) {
-      samples->Subtract(*it->second);
-    }
-
-    // Store the full, unmodified snapshot for the next iteration.
-    last_histogram_samples_[histogram_hash] = std::move(new_baseline);
-
-    // `samples` now contains the delta if a previous snapshot existed, or the
-    // full snapshot if it's the first time.
-    if (samples->TotalCount() > 0) {
+    if (it == last_histogram_samples_.end()) {
+      if (HasNegativeBucketCount(*samples)) {
+        continue;
+      }
       log.RecordHistogramDelta(histogram->histogram_name(), *samples);
+      last_histogram_samples_[histogram_hash] = std::move(samples);
+      continue;
     }
+
+    // `samples` now contains the delta since the previous snapshot.
+    if (!samples->Subtract(*it->second)) {
+      continue;
+    }
+
+    if (samples->TotalCount() <= 0 || HasNegativeBucketCount(*samples)) {
+      continue;
+    }
+
+    // Update the baseline from the single snapshot (`old + (new - old)`).
+    if (!it->second->Add(*samples)) {
+      continue;
+    }
+    log.RecordHistogramDelta(histogram->histogram_name(), *samples);
   }
   std::string encoded_log;
   log.FinalizeLog(false, service_client->GetVersionString(),
