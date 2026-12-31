@@ -43,7 +43,8 @@ namespace starboard {
 class MediaCodecDecoder final : private MediaCodec::Handler,
                                 protected JobQueue::JobOwner {
  public:
-  using FrameRenderedCB = std::function<void(int64_t)>;
+  using FrameRenderedCB = std::function<void(int64_t presentation_time_us,
+                                             int64_t render_at_system_time_ns)>;
   using FirstTunnelFrameReadyCB = std::function<void(void)>;
 
   // Experimental features of the video decoder, one per h5vcc setting
@@ -240,7 +241,8 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
                                          int64_t presentation_time_us,
                                          int32_t size) override;
   void OnMediaCodecOutputFormatChanged() override;
-  void OnMediaCodecFrameRendered(int64_t presentation_time_us) override;
+  void OnMediaCodecFrameRendered(int64_t presentation_time_us,
+                                 int64_t render_at_system_time_ns) override;
   void OnMediaCodecFirstTunnelFrameReady() override;
 
   ThreadChecker thread_checker_;
