@@ -17,7 +17,6 @@
 #include <unistd.h>
 
 #include <atomic>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -58,9 +57,7 @@ class AudioTrackAudioSinkTest : public ::testing::Test {
                                    bool* is_eos_reached,
                                    void* context) {
     auto* fixture = static_cast<AudioTrackAudioSinkTest*>(context);
-    if (fixture->on_update_source_status_) {
-      fixture->on_update_source_status_();
-    }
+    ++fixture->update_source_status_count_;
     *frames_in_buffer = fixture->frames_in_buffer_;
     *offset_in_frames = fixture->offset_in_frames_;
     *is_playing = fixture->is_playing_;
@@ -91,11 +88,11 @@ class AudioTrackAudioSinkTest : public ::testing::Test {
   std::atomic<bool> is_playing_ = true;
   std::atomic<bool> is_eos_reached_ = false;
   std::atomic<int> total_frames_consumed_ = 0;
+  std::atomic<int> update_source_status_count_ = 0;
   std::mutex error_mutex_;
   std::atomic<bool> error_reported_ = false;
   std::atomic<bool> capability_changed_ = false;
   std::string error_msg_;
-  std::function<void()> on_update_source_status_;
 };
 
 TEST_F(AudioTrackAudioSinkTest, CreateAndDestroy) {
@@ -199,23 +196,16 @@ TEST_F(AudioTrackAudioSinkTest, FlushAndResumePlayback) {
   }
   EXPECT_EQ(track_ptr->play_state(), AudioTrack::PlayState::kPlaying);
 
-  // Pause source status and trigger flush during seek reset.
+  // Pause source status and trigger synchronous flush during seek reset.
   is_playing_ = false;
   EXPECT_TRUE(sink->Flush());
-
-  // Wait for sink thread to process flush and transition to paused state.
-  elapsed_ms = 0;
-  while (track_ptr->play_state() != AudioTrack::PlayState::kStopped &&
-         track_ptr->play_state() != AudioTrack::PlayState::kPaused &&
-         elapsed_ms < 1000) {
-    usleep(10'000);
-    elapsed_ms += 10;
-  }
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
   EXPECT_TRUE(track_ptr->play_state() == AudioTrack::PlayState::kStopped ||
               track_ptr->play_state() == AudioTrack::PlayState::kPaused);
 
   // Resume playback.
   is_playing_ = true;
+  sink->Resume();
   elapsed_ms = 0;
   while (track_ptr->play_state() != AudioTrack::PlayState::kPlaying &&
          elapsed_ms < 1000) {
@@ -256,17 +246,13 @@ TEST_F(AudioTrackAudioSinkTest, FlushWhilePlayingResumesPlayback) {
   EXPECT_EQ(track_ptr->play_state(), AudioTrack::PlayState::kPlaying);
 
   // Trigger flush while source status remains playing (is_playing_ == true).
-  // Without setting was_playing = false inside reset_and_flush(), AudioTrack
-  // would remain stuck in kPaused after PauseAndFlush().
+  // Flush() synchronously pauses and parks the audio thread; Resume() then
+  // restarts playback because reset_and_flush() cleared was_playing.
   EXPECT_TRUE(sink->Flush());
-
-  elapsed_ms = 0;
-  while (track_ptr->pause_and_flush_count() == 0 && elapsed_ms < 1000) {
-    usleep(10'000);
-    elapsed_ms += 10;
-  }
   EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
+  EXPECT_EQ(track_ptr->play_state(), AudioTrack::PlayState::kPaused);
 
+  sink->Resume();
   elapsed_ms = 0;
   while (track_ptr->play_state() != AudioTrack::PlayState::kPlaying &&
          elapsed_ms < 1000) {
@@ -359,29 +345,162 @@ TEST_F(AudioTrackAudioSinkTest,
   }
   EXPECT_GE(track_ptr->written_frames(), 512);
 
-  // Simulate a seek race: Flush() is requested while frames_in_audio_track is
-  // 512, and the new post-seek stream produces 256 frames (< 512).
-  bool flush_triggered = false;
-  on_update_source_status_ = [&]() {
-    if (!flush_triggered) {
-      flush_triggered = true;
-      sink->Flush();
-      frames_in_buffer_ = 256;
-    }
-  };
+  // Simulate a seek: Flush() synchronously resets frames_in_audio_track to 0
+  // and suspends callbacks while the renderer resets its buffer to 0 and later
+  // produces 256 post-seek frames (< 512).
+  EXPECT_TRUE(sink->Flush());
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
 
-  // Wait for the sink thread to process the flush and reset without reporting
-  // an error.
+  // Confirm no source status callbacks run while parked between Flush() and
+  // Resume().
+  const int callbacks_after_flush = update_source_status_count_.load();
+  usleep(50'000);
+  EXPECT_EQ(update_source_status_count_.load(), callbacks_after_flush);
+
+  // Reset buffer to smaller post-seek frame count and resume.
+  frames_in_buffer_ = 256;
+  sink->Resume();
+
   elapsed_ms = 0;
-  while (track_ptr->pause_and_flush_count() == 0 && elapsed_ms < 1000) {
+  while (track_ptr->written_frames() < 256 && elapsed_ms < 1000) {
     usleep(10'000);
     elapsed_ms += 10;
   }
-  EXPECT_GE(track_ptr->pause_and_flush_count(), 1);
-
-  // Verify that flush was handled properly and no negative frame error was
-  // reported.
+  EXPECT_EQ(track_ptr->written_frames(), 256);
   EXPECT_FALSE(error_reported_);
+
+  sink.reset();
+}
+
+TEST_F(AudioTrackAudioSinkTest, FlushAndResumeWithAllowAudioWritingOnPause) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32);
+  FakeAudioTrack* track_ptr = fake_track.get();
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  AudioTrackAudioSinkType::Options options;
+  options.allow_audio_writing_on_pause = true;
+
+  // Start paused with 512 pre-seek frames: allow_audio_writing_on_pause writes
+  // them even while is_playing_ is false (b/549849936).
+  is_playing_ = false;
+  frames_in_buffer_ = 512;
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+      /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+      /*start_media_time=*/0,
+      /*tunnel_mode_audio_session_id=*/std::nullopt, options,
+      std::move(fake_track), this);
+
+  ASSERT_NE(sink, nullptr);
+
+  int elapsed_ms = 0;
+  while (track_ptr->written_frames() < 512 && elapsed_ms < 1000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+  EXPECT_EQ(track_ptr->written_frames(), 512);
+
+  // Flush during seek while paused; verify no pre-seek frames are re-written
+  // before the renderer zeros its buffer.
+  EXPECT_TRUE(sink->Flush());
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+
+  const int callbacks_after_flush = update_source_status_count_.load();
+  usleep(50'000);
+  EXPECT_EQ(update_source_status_count_.load(), callbacks_after_flush);
+  EXPECT_EQ(track_ptr->written_frames(), 0);
+
+  // Post-seek buffer arrives while still paused; Resume() should write the
+  // 256 post-seek frames cleanly without negative expected_written_frames.
+  frames_in_buffer_ = 256;
+  sink->Resume();
+
+  elapsed_ms = 0;
+  while (track_ptr->written_frames() < 256 && elapsed_ms < 1000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+  EXPECT_EQ(track_ptr->written_frames(), 256);
+  EXPECT_FALSE(error_reported_);
+
+  sink.reset();
+}
+
+TEST_F(AudioTrackAudioSinkTest, RepeatedFlushAndDestroyWhileFlushed) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32);
+  FakeAudioTrack* track_ptr = fake_track.get();
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+      /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+      /*start_media_time=*/0,
+      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      AudioTrackAudioSinkType::Options{}, std::move(fake_track), this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_TRUE(sink->Flush());
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
+
+  // Repeated Flush() while already flushed is a no-op and succeeds immediately.
+  EXPECT_TRUE(sink->Flush());
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 1);
+
+  // Destroying while parked in kFlushed wakes and joins the thread cleanly.
+  sink.reset();
+}
+
+TEST_F(AudioTrackAudioSinkTest, FlushReturnsFalseAfterThreadExitsOnError) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_write_error(-1);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      /*channels=*/2, /*sampling_frequency_hz=*/48000,
+      kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+      /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+      /*start_media_time=*/0,
+      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      AudioTrackAudioSinkType::Options{}, std::move(fake_track), this);
+
+  ASSERT_NE(sink, nullptr);
+
+  int elapsed_ms = 0;
+  while (!error_reported_ && elapsed_ms < 1000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+  ASSERT_TRUE(error_reported_);
+
+  // Flush() must return false instead of deadlocking once the audio thread has
+  // exited after reporting an error.
+  EXPECT_FALSE(sink->Flush());
 
   sink.reset();
 }

@@ -209,6 +209,7 @@ TEST_F(AudioRendererSinkAndroidTest, SeekWithFlushAllowedFlushesAndReusesSink) {
   // 2. Seek: Reset() should flush instead of destroy
   renderer_sink->Reset();
   EXPECT_TRUE(sink1->flush_called());
+  EXPECT_FALSE(sink1->resume_called());
   EXPECT_FALSE(fake_sink_type_->last_sink_destroyed_);
   // When flushed, HasStarted() returns false so caller knows it needs Start()
   EXPECT_FALSE(renderer_sink->HasStarted());
