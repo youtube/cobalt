@@ -16,6 +16,7 @@
 #define MEDIA_STARBOARD_BIDIRECTIONAL_FIT_DECODER_BUFFER_ALLOCATOR_STRATEGY_H_
 
 #include <cstddef>
+#include <cstdint>
 
 #include "media/starboard/decoder_buffer_allocator.h"
 #include "media/starboard/starboard_memory_allocator.h"
@@ -54,7 +55,8 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
             config.aggressive_decommit_on_suspend,
             config.memset_on_reclaim,
             config.mark_as_cold_on_reclaim,
-            config.enable_decommit_only_on_memory_pressure) {}
+            config.enable_decommit_only_on_memory_pressure,
+            config.decommit_grace_delay_us) {}
 
   void* Allocate(DemuxerStream::Type type, size_t size) override {
     return bidirectional_fit_allocator_.Allocate(size);
@@ -82,6 +84,14 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
 
   void TryToDecommitOneBlock() override {
     bidirectional_fit_allocator_.TryToDecommitOneBlock();
+  }
+
+  void DecommitFreeSpans(size_t retain_bytes,
+                         size_t min_span_bytes,
+                         bool ignore_grace_delay,
+                         int64_t now_us) override {
+    bidirectional_fit_allocator_.DecommitFreeSpans(retain_bytes, min_span_bytes,
+                                                   ignore_grace_delay, now_us);
   }
 
  private:

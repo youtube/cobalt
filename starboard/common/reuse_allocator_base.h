@@ -66,6 +66,16 @@ class ReuseAllocatorBase : public Allocator {
   // Decommits one pending idle block once the grace delay has elapsed.
   void TryToDecommitOneBlock(int64_t now_us = CurrentMonotonicTime());
 
+  // Flushes any deferred frees and aggressively decommits free spans beyond
+  // |retain_bytes| that are at least |min_span_bytes| in size, even while
+  // other buffers remain live. When |ignore_grace_delay| is false, returns
+  // immediately if the grace delay since the last allocation or free has not
+  // elapsed.
+  virtual void DecommitFreeSpans(size_t retain_bytes,
+                                 size_t min_span_bytes,
+                                 bool ignore_grace_delay,
+                                 int64_t now_us = CurrentMonotonicTime());
+
  protected:
   // TODO(b/454441375): Refactor positional boolean parameters into an Options
   // struct to prevent argument ordering mistakes.
@@ -75,8 +85,13 @@ class ReuseAllocatorBase : public Allocator {
                      size_t conservative_decommit_blocks,
                      bool aggressive_decommit_on_suspend,
                      bool memset_on_reclaim,
-                     bool mark_as_cold_on_reclaim);
+                     bool mark_as_cold_on_reclaim,
+                     int64_t decommit_grace_delay_us = kDecommitGraceDelayUs);
   ~ReuseAllocatorBase() override;
+
+  int64_t decommit_grace_delay_us() const { return decommit_grace_delay_us_; }
+
+  void DecommitMemoryRange(void* address, size_t size, DecommitMode mode);
 
   bool CapacityExceeded() const {
     return max_capacity_ && (capacity_ > max_capacity_);
@@ -155,6 +170,9 @@ class ReuseAllocatorBase : public Allocator {
 
   // Whether to mark fallback memory blocks cold (MADV_COLD) when reclaimed.
   const bool mark_as_cold_on_reclaim_ = false;
+
+  // Minimum monotonic delay (in microseconds) before idle/free-span decommit.
+  const int64_t decommit_grace_delay_us_ = kDecommitGraceDelayUs;
 
   // A list of all backing memory blocks allocated from the fallback allocator.
   // We keep track of this so we can decommit on idle and free them upon

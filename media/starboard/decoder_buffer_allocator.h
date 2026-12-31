@@ -17,12 +17,14 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <sstream>
 #include <string>
 
 #include "base/compiler_specific.h"
 #include "base/functional/callback.h"
+#include "base/gtest_prod_util.h"
 #include "base/memory/memory_pressure_listener.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
@@ -51,6 +53,10 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
     // Temporary configuration structure for experimental strategy parameters,
     // allowing strategies to selectively adopt these settings.
     struct ExperimentConfig {
+      ExperimentConfig();
+      ExperimentConfig(const ExperimentConfig&);
+      ExperimentConfig& operator=(const ExperimentConfig&);
+      ~ExperimentConfig();
       // The initial capacity of the memory pool.
       size_t initial_capacity = 0;
       // The fallback allocation increment.
@@ -75,6 +81,9 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
       // decommit (e.g. on memory pressure). Unlike |enable_decommit_on_idle|,
       // idle blocks are not decommitted incrementally on later allocations.
       bool enable_decommit_only_on_memory_pressure = false;
+      // Minimum idle delay (in microseconds) before periodic decommit releases
+      // idle blocks or free spans.
+      int64_t decommit_grace_delay_us = 15'000'000;
     };
 
     virtual ~Strategy() {}
@@ -93,6 +102,15 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
     virtual void DecommitAllDecommitableBlocks(
         bool include_retained_blocks) = 0;
     virtual void TryToDecommitOneBlock() = 0;
+
+    // Flushes any deferred frees and aggressively decommits free spans beyond
+    // |retain_bytes| that are at least |min_span_bytes| in size. When
+    // |ignore_grace_delay| is false, returns immediately if the grace delay
+    // has not elapsed since the last allocation or free.
+    virtual void DecommitFreeSpans(size_t retain_bytes,
+                                   size_t min_span_bytes,
+                                   bool ignore_grace_delay,
+                                   int64_t now_us);
   };
 
   using StrategyCreateCB =
@@ -168,8 +186,8 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   static void OnPeriodicDecommitTask(
       scoped_refptr<PeriodicDecommitState> state);
 
-  // Handles memory pressure when kCobaltDecoderBufferDecommitOnMemoryPressure
-  // is enabled.
+  // Handles memory pressure when kCobaltDecoderBufferDecommitFreeSpans or
+  // kCobaltDecoderBufferDecommitOnMemoryPressure is enabled.
   void OnMemoryPressure(
       base::MemoryPressureListener::MemoryPressureLevel level);
 
@@ -180,9 +198,15 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
       bool enable_decommit_on_suspend);
 
   void EnsureStrategyIsCreated() EXCLUSIVE_LOCKS_REQUIRED(mutex_);
-  void EnablePeriodicDecommitLoop();
+  void EnablePeriodicDecommitLoop(base::TimeDelta interval);
   void StopPeriodicDecommitLoop();
   void SchedulePeriodicDecommitTask_Locked() EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  void RunPeriodicDecommit_Locked(int64_t now_us)
+      EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+
+  FRIEND_TEST_ALL_PREFIXES(
+      DecoderBufferAllocatorNonParameterizedTest,
+      DecommitFreeSpansPeriodicAndPressurePartialOccupancy);
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   void TryFlushAllocationLog_Locked() EXCLUSIVE_LOCKS_REQUIRED(mutex_);
@@ -198,12 +222,17 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   StrategyCreateCB experimental_strategy_create_cb_ GUARDED_BY(mutex_);
   scoped_refptr<PeriodicDecommitState> periodic_decommit_state_
       GUARDED_BY(mutex_);
+  base::TimeDelta periodic_decommit_interval_ GUARDED_BY(mutex_) =
+      base::Seconds(5);
   std::unique_ptr<base::MemoryPressureListener> memory_pressure_listener_;
   // Whether |strategy_| was created for
   // kCobaltDecoderBufferDecommitOnMemoryPressure. False when another strategy
   // (e.g. from h5vcc settings) is in use, in which case memory pressure is
   // ignored.
   bool is_decommit_on_pressure_strategy_ GUARDED_BY(mutex_) = false;
+  // Whether |strategy_| was created for kCobaltDecoderBufferDecommitFreeSpans.
+  // False when overridden by another strategy (e.g. h5vcc V3 settings).
+  bool is_decommit_free_spans_strategy_ GUARDED_BY(mutex_) = false;
   bool is_suspended_ GUARDED_BY(mutex_) = false;
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)

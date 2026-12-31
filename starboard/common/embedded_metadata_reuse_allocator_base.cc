@@ -146,14 +146,9 @@ void* EmbeddedMetadataReuseAllocatorBase::Allocate(size_t size) {
 void* EmbeddedMetadataReuseAllocatorBase::Allocate(size_t size,
                                                    size_t alignment) {
   SB_DCHECK_EQ(sizeof(BlockMetadata) % alignment, 0U);
+  last_activity_us_ = CurrentMonotonicTime();
 
-  if (!pending_frees_.empty()) {
-    for (auto address_to_free : pending_frees_) {
-      bool freed = TryFree(address_to_free);
-      SB_DCHECK(freed);
-    }
-    pending_frees_.clear();
-  }
+  FlushPendingFrees();
 
   size = AlignUp(std::max(size, kMinAlignment), kMinAlignment) +
          sizeof(BlockMetadata);
@@ -205,36 +200,13 @@ void EmbeddedMetadataReuseAllocatorBase::Free(void* memory) {
     return;
   }
 
+  last_activity_us_ = CurrentMonotonicTime();
+  has_dirty_free_spans_ = true;
+  last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
   pending_frees_.push_back(memory);
 
   if (pending_frees_.size() == total_allocated_blocks_) {
-    if (total_allocated_blocks_ > 32) {
-      SB_LOG_IF(INFO, total_allocated_blocks_ > 2048)
-          << "Batched free triggered for " << total_allocated_blocks_
-          << " blocks.";
-      allocated_block_head_ = nullptr;
-      free_blocks_.clear();
-      pending_frees_.clear();
-
-      total_allocated_in_bytes_ = 0;
-      total_allocated_blocks_ = 0;
-
-      if (enable_decommit_on_idle_ ||
-          enable_decommit_only_on_memory_pressure_) {
-        ReclaimFallbackBlocks();
-      } else {
-        EnumerateFallbackAllocations(
-            [this](intptr_t index, void* address, size_t size) {
-              AddFreeBlock(MemoryBlock(static_cast<int>(index), address, size));
-            });
-      }
-    } else {
-      for (auto address_to_free : pending_frees_) {
-        bool freed = TryFree(address_to_free);
-        SB_DCHECK(freed);
-      }
-      pending_frees_.clear();
-    }
+    FlushPendingFrees();
   }
 }
 
@@ -370,6 +342,8 @@ bool EmbeddedMetadataReuseAllocatorBase::TryFree(void* memory) {
   // Mark this block as free and update the allocated data accordingly.
   MemoryBlock block(metadata->fallback_index, metadata, metadata->size);
   AddFreeBlock(block);
+  has_dirty_free_spans_ = true;
+  last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
 
   SB_DCHECK_LE(block.size(), total_allocated_in_bytes_);
   total_allocated_in_bytes_ -= block.size();
@@ -382,6 +356,61 @@ bool EmbeddedMetadataReuseAllocatorBase::TryFree(void* memory) {
   }
 
   return true;
+}
+
+void EmbeddedMetadataReuseAllocatorBase::DecommitFreeSpans(
+    size_t retain_bytes,
+    size_t min_span_bytes,
+    bool ignore_grace_delay,
+    int64_t now_us) {
+  if (!enable_decommit_on_idle_ && !enable_decommit_only_on_memory_pressure_) {
+    return;
+  }
+  if (!ignore_grace_delay &&
+      (now_us < last_activity_us_ ||
+       now_us - last_activity_us_ < decommit_grace_delay_us())) {
+    return;
+  }
+  if (!has_dirty_free_spans_ && pending_frees_.empty() &&
+      retain_bytes >= last_decommitted_retain_bytes_ &&
+      min_span_bytes >= last_decommitted_min_span_bytes_) {
+    return;
+  }
+
+  FlushPendingFrees();
+
+  if (total_allocated_in_bytes_ == 0) {
+    DecommitAllDecommitableBlocks(/*include_retained_blocks=*/retain_bytes ==
+                                  0);
+    has_dirty_free_spans_ = false;
+    last_decommitted_retain_bytes_ = retain_bytes;
+    last_decommitted_min_span_bytes_ = min_span_bytes;
+    return;
+  }
+
+  DecommitAllDecommitableBlocks(/*include_retained_blocks=*/retain_bytes == 0);
+
+  size_t remaining_retain = retain_bytes;
+  for (const MemoryBlock& block : free_blocks_) {
+    uint8_t* span_address = static_cast<uint8_t*>(block.address());
+    size_t span_size = block.size();
+    if (remaining_retain > 0) {
+      if (span_size <= remaining_retain) {
+        remaining_retain -= span_size;
+        continue;
+      }
+      span_address += remaining_retain;
+      span_size -= remaining_retain;
+      remaining_retain = 0;
+    }
+    if (span_size >= min_span_bytes && span_size > 0) {
+      DecommitMemoryRange(span_address, span_size, DecommitMode::kAggressive);
+    }
+  }
+
+  has_dirty_free_spans_ = false;
+  last_decommitted_retain_bytes_ = retain_bytes;
+  last_decommitted_min_span_bytes_ = min_span_bytes;
 }
 
 EmbeddedMetadataReuseAllocatorBase::EmbeddedMetadataReuseAllocatorBase(
@@ -412,18 +441,21 @@ EmbeddedMetadataReuseAllocatorBase::EmbeddedMetadataReuseAllocatorBase(
     bool aggressive_decommit_on_suspend,
     bool memset_on_reclaim,
     bool mark_as_cold_on_reclaim,
-    bool enable_decommit_only_on_memory_pressure)
+    bool enable_decommit_only_on_memory_pressure,
+    int64_t decommit_grace_delay_us)
     : ReuseAllocatorBase(fallback_allocator,
                          max_capacity,
                          retain_blocks,
                          conservative_decommit_blocks,
                          aggressive_decommit_on_suspend,
                          memset_on_reclaim,
-                         mark_as_cold_on_reclaim),
+                         mark_as_cold_on_reclaim,
+                         decommit_grace_delay_us),
       allocation_increment_(allocation_increment),
       enable_decommit_on_idle_(enable_decommit_on_idle),
       enable_decommit_only_on_memory_pressure_(
-          enable_decommit_only_on_memory_pressure) {
+          enable_decommit_only_on_memory_pressure),
+      last_activity_us_(CurrentMonotonicTime()) {
   if (initial_capacity > 0) {
     FreeBlockSet::iterator iter = ExpandToFit(initial_capacity, kMinAlignment);
     SB_DCHECK(iter != free_blocks_.end());
@@ -481,6 +513,8 @@ EmbeddedMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
   if (fallback_address != nullptr) {
     auto free_block_iter = AddFreeBlock(MemoryBlock(
         static_cast<int>(fallback_index), fallback_address, size_to_try));
+    has_dirty_free_spans_ = true;
+    last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
 
     if (ExtraLogLevel() >= 1) {
       int capacity = GetCapacity();
@@ -546,6 +580,8 @@ EmbeddedMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
 
   AddFreeBlock(MemoryBlock(static_cast<int>(fallback_index), fallback_address,
                            size_to_allocate));
+  has_dirty_free_spans_ = true;
+  last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
   FreeBlockSet::iterator iter = free_blocks_.end();
   --iter;
 
@@ -646,6 +682,43 @@ EmbeddedMetadataReuseAllocatorBase::AddFreeBlock(MemoryBlock block_to_add) {
 void EmbeddedMetadataReuseAllocatorBase::RemoveFreeBlock(
     FreeBlockSet::iterator it) {
   free_blocks_.erase(it);
+}
+
+void EmbeddedMetadataReuseAllocatorBase::FlushPendingFrees() {
+  if (pending_frees_.empty()) {
+    return;
+  }
+
+  if (pending_frees_.size() == total_allocated_blocks_ &&
+      total_allocated_blocks_ > 32) {
+    SB_LOG_IF(INFO, total_allocated_blocks_ > 2048)
+        << "Batched free triggered for " << total_allocated_blocks_
+        << " blocks.";
+    allocated_block_head_ = nullptr;
+    free_blocks_.clear();
+    pending_frees_.clear();
+
+    total_allocated_in_bytes_ = 0;
+    total_allocated_blocks_ = 0;
+    has_dirty_free_spans_ = true;
+    last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
+
+    if (enable_decommit_on_idle_ || enable_decommit_only_on_memory_pressure_) {
+      ReclaimFallbackBlocks();
+    } else {
+      EnumerateFallbackAllocations(
+          [this](intptr_t index, void* address, size_t size) {
+            AddFreeBlock(MemoryBlock(static_cast<int>(index), address, size));
+          });
+    }
+    return;
+  }
+
+  for (auto address_to_free : pending_frees_) {
+    bool freed = TryFree(address_to_free);
+    SB_DCHECK(freed);
+  }
+  pending_frees_.clear();
 }
 
 }  // namespace starboard

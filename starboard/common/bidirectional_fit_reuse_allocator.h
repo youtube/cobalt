@@ -17,10 +17,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 #include "starboard/common/allocator.h"
 #include "starboard/common/log.h"
 #include "starboard/common/pointer_arithmetic.h"
+#include "starboard/common/reuse_allocator_base.h"
 #include "starboard/configuration.h"
 
 namespace starboard {
@@ -55,17 +57,20 @@ class BidirectionalFitReuseAllocator : public UnderlyingReuseAllocator {
                                  /*max_capacity=*/0),
         small_allocation_threshold_(small_allocation_threshold) {}
 
-  BidirectionalFitReuseAllocator(starboard::Allocator* fallback_allocator,
-                                 size_t initial_capacity,
-                                 size_t small_allocation_threshold,
-                                 size_t allocation_increment,
-                                 bool enable_decommit_on_idle,
-                                 size_t retain_blocks,
-                                 size_t conservative_decommit_blocks,
-                                 bool aggressive_decommit_on_suspend,
-                                 bool memset_on_reclaim,
-                                 bool mark_as_cold_on_reclaim,
-                                 bool enable_decommit_only_on_memory_pressure = false)
+  BidirectionalFitReuseAllocator(
+      starboard::Allocator* fallback_allocator,
+      size_t initial_capacity,
+      size_t small_allocation_threshold,
+      size_t allocation_increment,
+      bool enable_decommit_on_idle,
+      size_t retain_blocks,
+      size_t conservative_decommit_blocks,
+      bool aggressive_decommit_on_suspend,
+      bool memset_on_reclaim,
+      bool mark_as_cold_on_reclaim,
+      bool enable_decommit_only_on_memory_pressure = false,
+      int64_t decommit_grace_delay_us =
+          ReuseAllocatorBase::kDecommitGraceDelayUs)
       : UnderlyingReuseAllocator(fallback_allocator,
                                  initial_capacity,
                                  allocation_increment,
@@ -76,7 +81,8 @@ class BidirectionalFitReuseAllocator : public UnderlyingReuseAllocator {
                                  aggressive_decommit_on_suspend,
                                  memset_on_reclaim,
                                  mark_as_cold_on_reclaim,
-                                 enable_decommit_only_on_memory_pressure),
+                                 enable_decommit_only_on_memory_pressure,
+                                 decommit_grace_delay_us),
         small_allocation_threshold_(small_allocation_threshold) {}
 
   FreeBlockIterator FindFreeBlock(size_t size,
