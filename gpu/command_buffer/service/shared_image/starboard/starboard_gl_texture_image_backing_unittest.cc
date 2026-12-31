@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "base/memory/ptr_util.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "components/viz/common/resources/shared_image_format.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_format_service_utils.h"
@@ -190,6 +191,54 @@ TEST_F(StarboardGLTextureBackingTest, RejectsNonReadAccess) {
   factory_rep.reset();
 
   EXPECT_EQ(g_release_count, 1);
+}
+
+TEST_F(StarboardGLTextureBackingTest, RecordsDecodeTargetReleaseLatency) {
+  base::HistogramTester histogram_tester;
+  auto backing = std::make_unique<StarboardGLTextureBacking>(
+      Mailbox::Generate(), viz::SinglePlaneFormat::kRGBA_8888,
+      gfx::Size(100, 100), gfx::ColorSpace::CreateSRGB(),
+      kTopLeft_GrSurfaceOrigin, kOpaque_SkAlphaType,
+      SHARED_IMAGE_USAGE_GLES2_READ, std::vector<uint32_t>{1},
+      std::vector<uint32_t>{0x0DE1}, /*decode_target=*/0xdeadbeef
+#if BUILDFLAG(IS_ANDROID)
+      ,
+      /*drdc_lock=*/nullptr
+#endif  // BUILDFLAG(IS_ANDROID)
+  );
+
+  histogram_tester.ExpectTotalCount(
+      "Cobalt.Media.LatencyTiming.SbDecodeTargetRelease", /*expected_count=*/0);
+
+  backing.reset();
+
+  EXPECT_EQ(g_release_count, 1);
+  histogram_tester.ExpectTotalCount(
+      "Cobalt.Media.LatencyTiming.SbDecodeTargetRelease", /*expected_count=*/1);
+}
+
+TEST_F(StarboardGLTextureBackingTest,
+       SkipsDecodeTargetReleaseLatencyWhenInvalid) {
+  base::HistogramTester histogram_tester;
+  const auto invalid_target =
+      reinterpret_cast<uint64_t>(kSbDecodeTargetInvalid);
+  auto backing = std::make_unique<StarboardGLTextureBacking>(
+      Mailbox::Generate(), viz::SinglePlaneFormat::kRGBA_8888,
+      gfx::Size(100, 100), gfx::ColorSpace::CreateSRGB(),
+      kTopLeft_GrSurfaceOrigin, kOpaque_SkAlphaType,
+      SHARED_IMAGE_USAGE_GLES2_READ, std::vector<uint32_t>{1},
+      std::vector<uint32_t>{0x0DE1}, invalid_target
+#if BUILDFLAG(IS_ANDROID)
+      ,
+      /*drdc_lock=*/nullptr
+#endif  // BUILDFLAG(IS_ANDROID)
+  );
+
+  backing.reset();
+
+  EXPECT_EQ(g_release_count, 0);
+  histogram_tester.ExpectTotalCount(
+      "Cobalt.Media.LatencyTiming.SbDecodeTargetRelease", /*expected_count=*/0);
 }
 
 #if BUILDFLAG(IS_ANDROID)
