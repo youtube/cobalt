@@ -64,7 +64,8 @@ class ReuseAllocatorBase : public Allocator {
   void DecommitAllDecommitableBlocks(bool include_retained_blocks = false);
 
   // Decommits one pending idle block once the grace delay has elapsed.
-  void TryToDecommitOneBlock(int64_t now_us = CurrentMonotonicTime());
+  // Returns true if a block was decommitted.
+  bool TryToDecommitOneBlock(int64_t now_us = CurrentMonotonicTime());
 
  protected:
   // TODO(b/454441375): Refactor positional boolean parameters into an Options

@@ -25,10 +25,14 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
+#include "base/memory/memory_pressure_listener.h"
+#include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_switches.h"
@@ -251,6 +255,64 @@ TEST_P(DecoderBufferAllocatorTest, CapacityByType) {
   }
 }
 
+TEST_P(DecoderBufferAllocatorTest, CapacityWithPoolConfigs) {
+  constexpr int kInitialCapacity = 4 * 1024 * 1024;
+  constexpr int kAllocationUnit = 4 * 1024 * 1024;
+
+  struct NamedPoolConfig {
+    const char* name;
+    int encoded_value;
+  };
+  constexpr NamedPoolConfig kConfigs[] = {
+      {"Control", 0},
+      {"SinglePoolNoSmallOpt", 0x000004},
+      {"SeparatePools", 0x080001},
+      {"SeparatePoolsNoSmallOpt", 0x080005},
+      {"AudioOnHeap", 0x000006},
+      {"Range4KBTo4MB", 0x000454},
+  };
+
+  const auto& operations = ReadAllocationLogFile(GetParam());
+
+  for (const auto& entry : kConfigs) {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kInitialCapacity,
+        kAllocationUnit);
+    auto decoded =
+        DecoderBufferAllocator::DecodePoolConfig(entry.encoded_value);
+    ASSERT_TRUE(decoded.has_value());
+    if (decoded->has_value()) {
+      allocator.SetPoolConfig(**decoded);
+    }
+
+    std::unordered_map<std::string, Handle> handle_to_handle_map;
+    size_t max_allocated = 0;
+    size_t max_capacity = 0;
+
+    for (const auto& operation : operations) {
+      if (operation.operation_type == Operation::Type::kAllocate) {
+        Handle handle =
+            allocator.Allocate(operation.buffer_type, operation.size);
+        ASSERT_NE(handle, DecoderBuffer::Allocator::kInvalidHandle);
+        handle_to_handle_map[operation.handle] = handle;
+        max_allocated = std::max(max_allocated, allocator.GetAllocatedMemory());
+        max_capacity =
+            std::max(max_capacity, allocator.GetCurrentMemoryCapacity());
+      } else {
+        auto it = handle_to_handle_map.find(operation.handle);
+        ASSERT_NE(it, handle_to_handle_map.end());
+        allocator.Free(operation.buffer_type, it->second, operation.size);
+        handle_to_handle_map.erase(it);
+      }
+    }
+
+    EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+    LOG(INFO) << "PoolConfig[" << entry.name
+              << "] max_allocated=" << max_allocated
+              << ", max_capacity=" << max_capacity;
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(DecoderBufferAllocatorTests,
                          DecoderBufferAllocatorTest,
                          Values("starboard/allocations_1La4QzGeaaQ.txt",
@@ -451,6 +513,463 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
       /*initial_capacity=*/4 * 1024 * 1024, /*allocation_unit=*/0);
   histogram_tester.ExpectTotalCount(kInitialBufferCapacityHistogram,
                                     /*expected_count=*/0);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest, DecodePoolConfigPlacebo) {
+  auto zero = DecoderBufferAllocator::DecodePoolConfig(0);
+  ASSERT_TRUE(zero.has_value());
+  EXPECT_FALSE(zero->has_value());
+
+  auto negative = DecoderBufferAllocator::DecodePoolConfig(-1);
+  ASSERT_TRUE(negative.has_value());
+  EXPECT_FALSE(negative->has_value());
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest, DecodePoolConfigValidArms) {
+  using AudioRouting = DecoderBufferAllocator::Strategy::AudioRouting;
+
+  // SinglePoolNoSmallOpt: 0x000004
+  auto single_no_opt = DecoderBufferAllocator::DecodePoolConfig(0x000004);
+  ASSERT_TRUE(single_no_opt.has_value() && single_no_opt->has_value());
+  EXPECT_EQ((*single_no_opt)->audio_routing, AudioRouting::kSharedPool);
+  EXPECT_TRUE((*single_no_opt)->disable_small_allocation_threshold);
+  EXPECT_EQ((*single_no_opt)->min_pool_allocation_size, 0u);
+  EXPECT_EQ((*single_no_opt)->max_pool_allocation_size, 0u);
+
+  // SeparatePools: 0x080001
+  auto separate = DecoderBufferAllocator::DecodePoolConfig(0x080001);
+  ASSERT_TRUE(separate.has_value() && separate->has_value());
+  EXPECT_EQ((*separate)->audio_routing, AudioRouting::kSeparatePool);
+  EXPECT_FALSE((*separate)->disable_small_allocation_threshold);
+  EXPECT_EQ((*separate)->audio_allocation_unit, 512u * 1024u);
+
+  // SeparatePoolsNoSmallOpt: 0x080005
+  auto separate_no_opt = DecoderBufferAllocator::DecodePoolConfig(0x080005);
+  ASSERT_TRUE(separate_no_opt.has_value() && separate_no_opt->has_value());
+  EXPECT_EQ((*separate_no_opt)->audio_routing, AudioRouting::kSeparatePool);
+  EXPECT_TRUE((*separate_no_opt)->disable_small_allocation_threshold);
+  EXPECT_EQ((*separate_no_opt)->audio_allocation_unit, 512u * 1024u);
+
+  // AudioOnHeap: 0x000006
+  auto audio_heap = DecoderBufferAllocator::DecodePoolConfig(0x000006);
+  ASSERT_TRUE(audio_heap.has_value() && audio_heap->has_value());
+  EXPECT_EQ((*audio_heap)->audio_routing, AudioRouting::kDefaultHeap);
+  EXPECT_TRUE((*audio_heap)->disable_small_allocation_threshold);
+
+  // Range4KBTo4MB: 0x000454
+  auto range_4k_4m = DecoderBufferAllocator::DecodePoolConfig(0x000454);
+  ASSERT_TRUE(range_4k_4m.has_value() && range_4k_4m->has_value());
+  EXPECT_EQ((*range_4k_4m)->audio_routing, AudioRouting::kSharedPool);
+  EXPECT_TRUE((*range_4k_4m)->disable_small_allocation_threshold);
+  EXPECT_EQ((*range_4k_4m)->min_pool_allocation_size, 4u * 1024u);
+  EXPECT_EQ((*range_4k_4m)->max_pool_allocation_size, 4u * 1024u * 1024u);
+
+  // Range512BTo4MB: 0x000424
+  auto range_512_4m = DecoderBufferAllocator::DecodePoolConfig(0x000424);
+  ASSERT_TRUE(range_512_4m.has_value() && range_512_4m->has_value());
+  EXPECT_EQ((*range_512_4m)->min_pool_allocation_size, 512u);
+  EXPECT_EQ((*range_512_4m)->max_pool_allocation_size, 4u * 1024u * 1024u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest, DecodePoolConfigInvalid) {
+  // Invalid audio routing (bits 0..1 == 3).
+  EXPECT_FALSE(DecoderBufferAllocator::DecodePoolConfig(0x000003).has_value());
+  // Reserved bit 3 set.
+  EXPECT_FALSE(DecoderBufferAllocator::DecodePoolConfig(0x000008).has_value());
+  // Reserved upper bits (24..30) set.
+  EXPECT_FALSE(
+      DecoderBufferAllocator::DecodePoolConfig(0x01000001).has_value());
+  // Invalid range: min (4 MiB, code 15) >= max (4 MiB).
+  EXPECT_FALSE(DecoderBufferAllocator::DecodePoolConfig(0x0004F0).has_value());
+  // Non-zero audio_allocation_unit rejected unless routing is kSeparatePool.
+  EXPECT_FALSE(DecoderBufferAllocator::DecodePoolConfig(0x080000).has_value());
+  EXPECT_FALSE(DecoderBufferAllocator::DecodePoolConfig(0x080002).has_value());
+}
+
+// Saves and restores the global DecoderBuffer::Allocator slot on scope exit.
+class ScopedGlobalAllocatorOverride {
+ public:
+  explicit ScopedGlobalAllocatorOverride(DecoderBuffer::Allocator* replacement)
+      : original_(DecoderBuffer::Allocator::Get()) {
+    DecoderBuffer::Allocator::Set(nullptr);
+    if (replacement) {
+      DecoderBuffer::Allocator::Set(replacement);
+    }
+  }
+
+  ~ScopedGlobalAllocatorOverride() {
+    DecoderBuffer::Allocator::Set(nullptr);
+    if (original_) {
+      DecoderBuffer::Allocator::Set(original_);
+    }
+  }
+
+  ScopedGlobalAllocatorOverride(const ScopedGlobalAllocatorOverride&) = delete;
+  ScopedGlobalAllocatorOverride& operator=(
+      const ScopedGlobalAllocatorOverride&) = delete;
+
+ private:
+  raw_ptr<DecoderBuffer::Allocator> original_;
+};
+
+// Lightweight Strategy double that records ExperimentConfig and decommit calls
+// delivered through DecoderBufferAllocator.
+class RecordingReuseStrategy : public DecoderBufferAllocator::Strategy {
+ public:
+  struct Record {
+    ExperimentConfig config;
+    int decommit_all_calls = 0;
+    bool last_include_retained_blocks = false;
+  };
+
+  RecordingReuseStrategy(const ExperimentConfig& config, Record* record)
+      : capacity_(config.initial_capacity), record_(record) {
+    record_->config = config;
+  }
+
+  ~RecordingReuseStrategy() override { EXPECT_EQ(allocated_, 0u); }
+
+  void* Allocate(DemuxerStream::Type type, size_t size) override {
+    auto* ptr = new uint8_t[size > 0 ? size : 1];
+    live_[ptr] = size;
+    allocated_ += size;
+    capacity_ = std::max(capacity_, allocated_);
+    return ptr;
+  }
+
+  void Free(DemuxerStream::Type type, void* p, size_t size) override {
+    if (!p) {
+      return;
+    }
+    auto it = live_.find(p);
+    ASSERT_NE(it, live_.end());
+    allocated_ -= it->second;
+    live_.erase(it);
+    delete[] static_cast<uint8_t*>(p);
+  }
+
+  size_t GetCapacity() const override { return capacity_; }
+  size_t GetAllocated() const override { return allocated_; }
+  void SetSuspended(bool is_suspended) override {}
+  void DecommitAllDecommitableBlocks(bool include_retained_blocks) override {
+    ++record_->decommit_all_calls;
+    record_->last_include_retained_blocks = include_retained_blocks;
+  }
+  bool TryToDecommitOneBlock() override { return false; }
+
+ private:
+  size_t capacity_ = 0;
+  size_t allocated_ = 0;
+  std::unordered_map<void*, size_t> live_;
+  raw_ptr<Record> record_;
+};
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     SeparatePoolPreservesInitialVideoCapacityAndLazilyAllocatesAudio) {
+  constexpr int kVideoInit = 4 * 1024 * 1024;
+  constexpr int kVideoUnit = 4 * 1024 * 1024;
+  constexpr size_t kAudioUnit = 512 * 1024;
+
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/false, kVideoInit, kVideoUnit);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(kVideoInit));
+
+  auto decoded = DecoderBufferAllocator::DecodePoolConfig(0x080005);
+  ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+  allocator.SetPoolConfig(**decoded);
+
+  // Pre-allocated video pool is preserved immediately; audio pool stays at 0
+  // until the first audio buffer arrives.
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(kVideoInit));
+
+  Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 320);
+  ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(kVideoInit) + kAudioUnit);
+
+  allocator.Free(DemuxerStream::AUDIO, audio_handle, 320);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     SetPoolConfigWaitsForDrainBeforeSwitching) {
+  constexpr int kPoolSize = 1024 * 1024;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/false, kPoolSize, kPoolSize);
+
+  Handle initial_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(initial_handle, DecoderBuffer::Allocator::kInvalidHandle);
+
+  // Switch to AudioOnHeap while an allocation from the old pool is still live.
+  auto decoded = DecoderBufferAllocator::DecodePoolConfig(0x000006);
+  ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+  allocator.SetPoolConfig(**decoded);
+
+  // Freeing the old allocation must still go through the old pool cleanly and
+  // recreate the pre-allocated video pool immediately for Control parity.
+  allocator.Free(DemuxerStream::AUDIO, initial_handle, 256);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(kPoolSize));
+
+  // Subsequent audio allocation uses the new AudioOnHeap strategy.
+  Handle heap_audio = allocator.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(heap_audio, DecoderBuffer::Allocator::kInvalidHandle);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 256u);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(kPoolSize) + 256u);
+  allocator.Free(DemuxerStream::AUDIO, heap_audio, 256);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     SetPoolConfigOnDemandStaysEmptyAfterDrain) {
+  constexpr int kPoolSize = 1024 * 1024;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, kPoolSize, kPoolSize);
+
+  Handle initial_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(initial_handle, DecoderBuffer::Allocator::kInvalidHandle);
+
+  auto decoded = DecoderBufferAllocator::DecodePoolConfig(0x000006);
+  ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+  allocator.SetPoolConfig(**decoded);
+
+  allocator.Free(DemuxerStream::AUDIO, initial_handle, 256);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     SetSettingPoolConfigFailsGracefullyWhenAllocatorUnset) {
+  ScopedGlobalAllocatorOverride clear_global(nullptr);
+
+  auto result =
+      DecoderBufferAllocator::SetSetting("DecoderBuffer.PoolConfig", 0x080005);
+  EXPECT_FALSE(result.has_value());
+
+  // Placebo value still succeeds without touching the allocator.
+  auto placebo =
+      DecoderBufferAllocator::SetSetting("DecoderBuffer.PoolConfig", 0);
+  EXPECT_TRUE(placebo.has_value());
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     PoolConfigComposesWithDecommitOnMemoryPressure) {
+  base::test::TaskEnvironment task_environment;
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      media::kCobaltDecoderBufferDecommitOnMemoryPressure,
+      {{"retain_blocks", "3"}, {"release_retained_on_critical", "true"}});
+
+  constexpr int kVideoInit = 4 * 1024 * 1024;
+  constexpr int kVideoUnit = 4 * 1024 * 1024;
+
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/false, kVideoInit, kVideoUnit);
+
+  std::vector<std::unique_ptr<RecordingReuseStrategy::Record>> records;
+  allocator.SetReuseStrategyFactoryForTesting(base::BindLambdaForTesting(
+      [&](const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
+          -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+        records.push_back(std::make_unique<RecordingReuseStrategy::Record>());
+        return std::make_unique<RecordingReuseStrategy>(config,
+                                                        records.back().get());
+      }));
+
+  auto decoded = DecoderBufferAllocator::DecodePoolConfig(0x080005);
+  ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+  allocator.SetPoolConfig(**decoded);
+
+  // Allocate video and audio buffers through the single configured strategy.
+  Handle video_handle = allocator.Allocate(DemuxerStream::VIDEO, 8192);
+  Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 320);
+  ASSERT_NE(video_handle, DecoderBuffer::Allocator::kInvalidHandle);
+  ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0]->config.retain_blocks, 3u);
+  EXPECT_TRUE(records[0]->config.enable_decommit_only_on_memory_pressure);
+  EXPECT_EQ(records[0]->config.pool_config.audio_routing,
+            DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool);
+  EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit, 512u * 1024u);
+
+  // MODERATE pressure forwards include_retained_blocks=false.
+  base::MemoryPressureListener::NotifyMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE);
+  task_environment.RunUntilIdle();
+  EXPECT_EQ(records[0]->decommit_all_calls, 1);
+  EXPECT_FALSE(records[0]->last_include_retained_blocks);
+
+  // CRITICAL pressure forwards include_retained_blocks=true.
+  base::MemoryPressureListener::NotifyMemoryPressure(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  task_environment.RunUntilIdle();
+  EXPECT_EQ(records[0]->decommit_all_calls, 2);
+  EXPECT_TRUE(records[0]->last_include_retained_blocks);
+
+  allocator.Free(DemuxerStream::AUDIO, audio_handle, 320);
+  allocator.Free(DemuxerStream::VIDEO, video_handle, 8192);
+  EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     PoolConfigAndV3ComposeInBothOrders) {
+  base::test::TaskEnvironment task_environment;
+  // V3: flags=0x01 (decommit on suspend), block_size=2 MiB, retain=3,
+  // conservative=2.
+  constexpr int kV3Setting = 0x01020302;
+  // SeparatePool + NoSmallOpt with implicit audio unit (0 => platform clamp).
+  constexpr int kPoolSetting = 0x000005;
+  constexpr int kPlatformInit = 4 * 1024 * 1024;
+  constexpr int kPlatformUnit = 4 * 1024 * 1024;
+
+  for (bool v3_first : {true, false}) {
+    SCOPED_TRACE(v3_first ? "V3_then_PoolConfig" : "PoolConfig_then_V3");
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInit,
+        kPlatformUnit);
+    ScopedGlobalAllocatorOverride install_allocator(&allocator);
+
+    std::vector<std::unique_ptr<RecordingReuseStrategy::Record>> records;
+    allocator.SetReuseStrategyFactoryForTesting(base::BindLambdaForTesting(
+        [&](const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
+            -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+          records.push_back(std::make_unique<RecordingReuseStrategy::Record>());
+          return std::make_unique<RecordingReuseStrategy>(config,
+                                                          records.back().get());
+        }));
+
+    if (v3_first) {
+      ASSERT_TRUE(
+          DecoderBufferAllocator::SetSetting(
+              "DecoderBuffer.EnableConfigurableDecommitStrategyV3", kV3Setting)
+              .has_value());
+      ASSERT_TRUE(DecoderBufferAllocator::SetSetting("DecoderBuffer.PoolConfig",
+                                                     kPoolSetting)
+                      .has_value());
+    } else {
+      ASSERT_TRUE(DecoderBufferAllocator::SetSetting("DecoderBuffer.PoolConfig",
+                                                     kPoolSetting)
+                      .has_value());
+      ASSERT_TRUE(
+          DecoderBufferAllocator::SetSetting(
+              "DecoderBuffer.EnableConfigurableDecommitStrategyV3", kV3Setting)
+              .has_value());
+    }
+
+    // Both orders defer strategy creation while idle when V3 is active.
+    EXPECT_TRUE(records.empty());
+
+    Handle video_handle = allocator.Allocate(DemuxerStream::VIDEO, 4096);
+    Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
+    ASSERT_NE(video_handle, DecoderBuffer::Allocator::kInvalidHandle);
+    ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0]->config.initial_capacity, 2u * 1024u * 1024u);
+    EXPECT_EQ(records[0]->config.allocation_increment, 2u * 1024u * 1024u);
+    EXPECT_EQ(records[0]->config.small_allocation_threshold, 0u);
+    EXPECT_EQ(records[0]->config.retain_blocks, 3u);
+    EXPECT_EQ(records[0]->config.conservative_decommit_blocks, 2u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_routing,
+              DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit,
+              512u * 1024u);
+
+    allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
+    allocator.Free(DemuxerStream::VIDEO, video_handle, 4096);
+  }
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     ImplicitAudioUnitClampsToPlatformUnitWhenV3BlockSizeIsZero) {
+  base::test::TaskEnvironment task_environment;
+  // V3 with block_size = 0 MiB, retain = 4, conservative = 2.
+  constexpr int kV3ZeroBlockSize = 0x00000402;
+  // SeparatePool with implicit audio unit (0).
+  constexpr int kPoolSetting = 0x000001;
+
+  // Platform reports 4 MiB allocation unit -> audio clamps to 512 KiB even
+  // though V3 sets block_size to 0.
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, 4 * 1024 * 1024,
+        4 * 1024 * 1024);
+    ScopedGlobalAllocatorOverride install_allocator(&allocator);
+
+    std::vector<std::unique_ptr<RecordingReuseStrategy::Record>> records;
+    allocator.SetReuseStrategyFactoryForTesting(base::BindLambdaForTesting(
+        [&](const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
+            -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+          records.push_back(std::make_unique<RecordingReuseStrategy::Record>());
+          return std::make_unique<RecordingReuseStrategy>(config,
+                                                          records.back().get());
+        }));
+
+    ASSERT_TRUE(DecoderBufferAllocator::SetSetting(
+                    "DecoderBuffer.EnableConfigurableDecommitStrategyV3",
+                    kV3ZeroBlockSize)
+                    .has_value());
+    ASSERT_TRUE(DecoderBufferAllocator::SetSetting("DecoderBuffer.PoolConfig",
+                                                   kPoolSetting)
+                    .has_value());
+
+    Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
+    ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0]->config.allocation_increment, 0u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit,
+              512u * 1024u);
+    allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
+  }
+
+  // Platform genuinely reporting 0 keeps audio allocation_increment at 0.
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    std::vector<std::unique_ptr<RecordingReuseStrategy::Record>> records;
+    allocator.SetReuseStrategyFactoryForTesting(base::BindLambdaForTesting(
+        [&](const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
+            -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+          records.push_back(std::make_unique<RecordingReuseStrategy::Record>());
+          return std::make_unique<RecordingReuseStrategy>(config,
+                                                          records.back().get());
+        }));
+    auto decoded = DecoderBufferAllocator::DecodePoolConfig(kPoolSetting);
+    ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+    allocator.SetPoolConfig(**decoded);
+
+    Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
+    ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit, 0u);
+    allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
+  }
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     RepeatedIdenticalSetPoolConfigIsNoOp) {
+  constexpr int kVideoInit = 1024 * 1024;
+  constexpr int kVideoUnit = 1024 * 1024;
+  constexpr size_t kAudioUnit = 512 * 1024;
+
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/false, kVideoInit, kVideoUnit);
+  auto decoded = DecoderBufferAllocator::DecodePoolConfig(0x080005);
+  ASSERT_TRUE(decoded.has_value() && decoded->has_value());
+  allocator.SetPoolConfig(**decoded);
+
+  // Trigger audio pool creation and drain back to 0.
+  Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 320);
+  ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
+  allocator.Free(DemuxerStream::AUDIO, audio_handle, 320);
+  const size_t capacity_before = allocator.GetCurrentMemoryCapacity();
+  EXPECT_EQ(capacity_before, static_cast<size_t>(kVideoInit) + kAudioUnit);
+
+  // Re-applying the same PoolConfig must not tear down or reset the pools.
+  allocator.SetPoolConfig(**decoded);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), capacity_before);
 }
 
 }  // namespace

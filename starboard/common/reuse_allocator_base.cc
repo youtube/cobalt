@@ -175,9 +175,9 @@ void ReuseAllocatorBase::ReclaimFallbackBlocks() {
 }
 
 // TODO(b/454441375): Move this to be in sync with the declaration order.
-void ReuseAllocatorBase::TryToDecommitOneBlock(int64_t now_us) {
+bool ReuseAllocatorBase::TryToDecommitOneBlock(int64_t now_us) {
   if (!has_pending_decommits_ || now_us < decommit_grace_end_us_) {
-    return;
+    return false;
   }
   for (auto it = fallback_allocations_.rbegin();
        it != fallback_allocations_.rend(); ++it) {
@@ -185,16 +185,17 @@ void ReuseAllocatorBase::TryToDecommitOneBlock(int64_t now_us) {
       fallback_allocator_->Decommit(it->address, it->size,
                                     DecommitMode::kAggressive);
       it->state = kIdleDecommitted;
-      return;
+      return true;
     }
     if (it->state == kIdlePendingFree) {
       fallback_allocator_->Decommit(it->address, it->size,
                                     DecommitMode::kConservative);
       it->state = kIdleFreed;
-      return;
+      return true;
     }
   }
   has_pending_decommits_ = false;
+  return false;
 }
 
 }  // namespace starboard
