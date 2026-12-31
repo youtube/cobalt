@@ -58,6 +58,21 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="1" label="Is hung"/>
 </enum>
 
+<!-- LINT.IfChange(CobaltAdaptiveMemoryPressureOutcome) -->
+
+<enum name="CobaltAdaptiveMemoryPressureOutcome">
+  <int value="0" label="Dispatched (initial)"/>
+  <int value="1" label="Dispatched (severity escalation)"/>
+  <int value="2" label="Dispatched (quiet recovery)"/>
+  <int value="3" label="Dispatched (process memory growth)"/>
+  <int value="4" label="Dispatched (emergency available memory drop)"/>
+  <int value="5" label="Dispatched (tight RAM backoff cap)"/>
+  <int value="6" label="Dispatched (backoff timer elapsed)"/>
+  <int value="7" label="Suppressed"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/memory_pressure/multi_source_memory_pressure_monitor.h:CobaltAdaptiveMemoryPressureOutcome) -->
+
 <enum name="CobaltCacheQuotaAllocationOutcome">
   <int value="0" label="Exact match"/>
   <int value="1" label="Under budget (excess added to HTTP)"/>

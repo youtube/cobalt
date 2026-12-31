@@ -854,6 +854,31 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Memory.AdaptiveBackoffOutcome"
+    enum="CobaltAdaptiveMemoryPressureOutcome" expires_after="2027-06-30">
+  <owner>jfoks@google.com</owner>
+  <owner>sherryzy@google.com</owner>
+  <summary>
+    Records the decision outcome for each memory pressure notification evaluated
+    by MultiSourceMemoryPressureMonitor while
+    CobaltAdaptiveMemoryPressureBackoff is enabled, distinguishing suppressed
+    storm ticks from each dispatch trigger (including the tight-RAM backoff
+    cap).
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Memory.StarboardLowMemoryInterval" units="ms"
+    expires_after="2027-06-30">
+  <owner>jfoks@google.com</owner>
+  <owner>sherryzy@google.com</owner>
+  <summary>
+    Elapsed wall-clock time between consecutive Starboard low-memory events
+    received by AppEventRunner::OnLowMemory. Recorded on every low-memory signal
+    after the first regardless of whether adaptive backoff is enabled, allowing
+    fleet segmentation by device or model storm cadence.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Network.NavigationTimeout" enum="Boolean"
     expires_after="never">
   <owner>charleykim@google.com</owner>

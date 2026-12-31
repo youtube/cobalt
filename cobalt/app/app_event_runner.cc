@@ -31,12 +31,14 @@
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/memory_pressure_listener.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "cobalt/app/app_event_delegate.h"
 #include "cobalt/shell/common/shell_switches.h"
@@ -59,7 +61,10 @@
 #include "net/base/network_change_notifier_passive.h"
 
 #if BUILDFLAG(IS_STARBOARD)
+#include "base/feature_list.h"
+#include "base/features.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
+#include "cobalt/memory/starboard_os_signal_evaluator.h"
 #include "cobalt/renderer/renderer_thread_parker.h"
 #include "services/device/time_zone_monitor/time_zone_monitor_starboard.h"
 #include "ui/ozone/platform/starboard/platform_event_source_starboard.h"
@@ -86,6 +91,16 @@ constexpr base::TimeDelta kInitialWindowTimeout = base::Seconds(10);
 // that a thread that cannot park does not delay shutdown for long.
 constexpr base::TimeDelta kRendererParkTimeout = base::Seconds(1);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+void RunLocalLowMemoryReclaim() {
+  // Forward event to JavaScript layer via LowMemoryManager before
+  // reclaiming memory.
+  cobalt::browser::LowMemoryManager::GetInstance()->OnLowMemory();
+
+  // Chromium internally calls Reclaim/ReclaimNormal at regular interval
+  // to claim free memory. Using ReclaimAll is more aggressive.
+  ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+}
 }  // namespace
 
 namespace {
@@ -369,16 +384,32 @@ class AppEventRunnerImpl : public AppEventRunner,
 
   void OnLowMemory(const SbEvent* event) override {
     CHECK(is_running());
-    base::MemoryPressureListener::NotifyMemoryPressure(
-        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      base::AutoLock lock(low_memory_lock_);
+      if (!last_low_memory_time_.is_null()) {
+        base::UmaHistogramCustomTimes(
+            "Cobalt.Memory.StarboardLowMemoryInterval",
+            now - last_low_memory_time_, base::Milliseconds(100),
+            base::Minutes(10), 50);
+      }
+      last_low_memory_time_ = now;
+    }
 
-    // Forward event to JavaScript layer via LowMemoryManager before reclaiming
-    // memory.
-    cobalt::browser::LowMemoryManager::GetInstance()->OnLowMemory();
-
-    // Chromium internally calls Reclaim/ReclaimNormal at regular interval
-    // to claim free memory. Using ReclaimAll is more aggressive.
-    ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+    bool routed_to_monitor = false;
+#if BUILDFLAG(IS_STARBOARD)
+    if (base::FeatureList::IsEnabled(
+            base::features::kCobaltAdaptiveMemoryPressureBackoff)) {
+      routed_to_monitor =
+          cobalt::memory::StarboardOsSignalEvaluator::TryHandleLowMemory(
+              base::BindOnce(&RunLocalLowMemoryReclaim));
+    }
+#endif
+    if (!routed_to_monitor) {
+      base::MemoryPressureListener::NotifyMemoryPressure(
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+      RunLocalLowMemoryReclaim();
+    }
 
     if (event->data) {
       auto mem_cb = reinterpret_cast<SbEventCallback>(event->data);
@@ -625,6 +656,8 @@ class AppEventRunnerImpl : public AppEventRunner,
   mutable base::Lock lock_;
   base::OnceClosure quit_closure_;
   PendingAck pending_ack_ = PendingAck::kNone;
+  base::Lock low_memory_lock_;
+  base::TimeTicks last_low_memory_time_ GUARDED_BY(low_memory_lock_);
 };
 
 void AppEventRunner::OnStart(const SbEvent* event) {
