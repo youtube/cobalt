@@ -35,6 +35,8 @@ std::string ParamTypeToString(const SbFeatureParamType& type) {
       return "SbFeatureParamTypeString";
     case SbFeatureParamTypeTime:
       return "SbFeatureParamTypeTime";
+    case SbFeatureParamTypeSizeT:
+      return "SbFeatureParamTypeSizeT";
     default:
       SB_LOG(ERROR) << "ParamTypeToString() received an invalid Param type. "
                        "Please ensure that a valid Param is given.";
@@ -93,6 +95,9 @@ void FeatureList::InitializeFeatureList(const SbFeature* features,
         break;
       case SbFeatureParamTypeTime:
         value = param.value.time_value;
+        break;
+      case SbFeatureParamTypeSizeT:
+        value = param.value.size_t_value;
         break;
       default:
         SB_LOG(ERROR)
@@ -220,6 +225,16 @@ int64_t FeatureList::GetParam(const SbFeatureParamExt<int64_t>& param) {
   instance->ValidateParam(param.feature_name, param.param_name,
                           SbFeatureParamTypeTime);
   return std::get<int64_t>(
+      instance->params_[param.feature_name][param.param_name].second);
+}
+
+template <>
+size_t FeatureList::GetParam(const SbFeatureParamExt<size_t>& param) {
+  FeatureList* instance = GetInstance();
+  std::lock_guard lock(instance->mutex_);
+  instance->ValidateParam(param.feature_name, param.param_name,
+                          SbFeatureParamTypeSizeT);
+  return std::get<size_t>(
       instance->params_[param.feature_name][param.param_name].second);
 }
 

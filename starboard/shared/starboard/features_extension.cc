@@ -19,7 +19,7 @@
 
 namespace starboard {
 // Variable that designates what extension version is used.
-const uint32_t FEATURES_API_EXTENSION_VERSION = 1u;
+const uint32_t FEATURES_API_EXTENSION_VERSION = 2u;
 
 // Extension function to receive the features and parameters passed
 // down from Cobalt. This function will then pass these values to

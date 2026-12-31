@@ -24,14 +24,27 @@ extern "C" {
 
 #define kStarboardExtensionFeaturesName "dev.starboard.extension.Features"
 
+// Version history of the Features extension:
+//
+// Version 1: Initial version. Supports parameters of type bool, int, double,
+//            string and time (base::TimeDelta, represented as int64_t).
+// Version 2: Adds |SbFeatureParamTypeSizeT| and |SbFeatureParamValue|'s
+//            |size_t_value| member to support parameters of type size_t
+//            (base::FeatureParam<size_t>).
+
 // Enum Class to help determine which value to access
 // inside the |SbFeatureParamValue| union.
+//
+// New types must be appended at the end of the enum so that the values of the
+// existing types stay stable across extension versions.
 typedef enum SbFeatureParamType {
   SbFeatureParamTypeBool,
   SbFeatureParamTypeInt,
   SbFeatureParamTypeDouble,
   SbFeatureParamTypeString,
   SbFeatureParamTypeTime,
+  // Added in version 2 or later.
+  SbFeatureParamTypeSizeT,
 } SbFeatureParamType;
 
 typedef struct SbFeature {
@@ -52,6 +65,9 @@ typedef struct SbFeatureParam {
     // value in microseconds. The conversion is done through the base function
     // GetFieldTrialParamByFeatureAsTimeDelta().inMicroseconds();
     int64_t time_value;
+    // |size_t_value| holds a base::FeatureParam<size_t> value. Added in
+    // version 2 or later.
+    size_t size_t_value;
   } value;
 } SbFeatureParam;
 

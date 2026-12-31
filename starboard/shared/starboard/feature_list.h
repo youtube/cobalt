@@ -31,7 +31,11 @@ template <typename T>
 struct SbFeatureParamExt;
 
 class FeatureList {
-  typedef std::variant<bool, int, double, std::string, int64_t> ParamValue;
+  // The alternatives must be distinct types. Note that size_t is unsigned
+  // (unsigned int on ILP32, unsigned long on LP64), so it never collides with
+  // int or int64_t (long or long long) on any supported platform.
+  typedef std::variant<bool, int, double, std::string, int64_t, size_t>
+      ParamValue;
   typedef std::pair<SbFeatureParamType, ParamValue> ParamTypeAndValue;
 
  public:
@@ -141,7 +145,7 @@ struct SbFeatureParamExt : public SbFeatureParam {
   static_assert(std::is_same_v<bool, T> || std::is_same_v<int, T> ||
                     std::is_same_v<double, T> ||
                     std::is_same_v<std::string, T> ||
-                    std::is_same_v<int64_t, T>,
+                    std::is_same_v<int64_t, T> || std::is_same_v<size_t, T>,
                 "Unsupported Starboard FeatureParam<> type");
 
   constexpr SbFeatureParamExt(const SbFeature& feature, const char* name)
@@ -164,6 +168,8 @@ struct SbFeatureParamExt : public SbFeatureParam {
       return SbFeatureParamTypeString;
     } else if constexpr (std::is_same_v<int64_t, T>) {
       return SbFeatureParamTypeTime;
+    } else if constexpr (std::is_same_v<size_t, T>) {
+      return SbFeatureParamTypeSizeT;
     } else {
       static_assert(!std::is_same_v<T, T>,
                     "Unsupported Starboard FeatureParam<> type");
@@ -181,6 +187,8 @@ template <>
 std::string FeatureList::GetParam(const SbFeatureParamExt<std::string>& param);
 template <>
 int64_t FeatureList::GetParam(const SbFeatureParamExt<int64_t>& param);
+template <>
+size_t FeatureList::GetParam(const SbFeatureParamExt<size_t>& param);
 
 #define SB_DECLARE_FEATURE(kFeature) extern const SbFeature kFeature;
 

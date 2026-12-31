@@ -14,7 +14,10 @@
 
 #include "starboard/shared/starboard/feature_list.h"
 
+#include <climits>
+#include <cstddef>
 #include <iterator>
+#include <limits>
 
 #include "starboard/system.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -62,6 +65,15 @@ SbFeatureParam CreateTimeParam(const char* param_name, int64_t param_value) {
   return param;
 }
 
+SbFeatureParam CreateSizeTParam(const char* param_name, size_t param_value) {
+  SbFeatureParam param = {};
+  param.feature_name = "StarboardFeatureTestEnabled";
+  param.param_name = param_name;
+  param.type = SbFeatureParamTypeSizeT;
+  param.value.size_t_value = param_value;
+  return param;
+}
+
 const SbFeatureParam kParams[] = {
     // Bools
     CreateParam("ParamBoolTrue", true),
@@ -88,6 +100,12 @@ const SbFeatureParam kParams[] = {
 
     // Time
     CreateTimeParam("ParamTime", 123456789),
+
+    // size_t
+    CreateSizeTParam("ParamSizeTZero", 0),
+    CreateSizeTParam("ParamSizeTSmallPositive", 42),
+    CreateSizeTParam("ParamSizeTIntMax", INT_MAX),
+    CreateSizeTParam("ParamSizeTMax", std::numeric_limits<size_t>::max()),
 };
 
 }  // namespace
@@ -138,6 +156,12 @@ TEST_F(StarboardFeatureListTest, CanAccessParams) {
         EXPECT_EQ(key.Get(), param.value.time_value);
         break;
       }
+      case SbFeatureParamTypeSizeT: {
+        auto key = SbFeatureParamExt<size_t>(kStarboardFeatureTestEnabled,
+                                             param.param_name);
+        EXPECT_EQ(key.Get(), param.value.size_t_value);
+        break;
+      }
       default:
         FAIL() << "Unhandled parameter type for param: " << param.param_name;
     }
@@ -162,6 +186,10 @@ TEST_F(StarboardFeatureListTest, FeatureParamExtHasCorrectType) {
   SbFeatureParamExt<int64_t> time_param(kStarboardFeatureTestEnabled,
                                         "ParamTime");
   EXPECT_EQ(SbFeatureParamTypeTime, time_param.type);
+
+  SbFeatureParamExt<size_t> size_t_param(kStarboardFeatureTestEnabled,
+                                         "ParamSizeT");
+  EXPECT_EQ(SbFeatureParamTypeSizeT, size_t_param.type);
 }
 
 }  // namespace starboard

@@ -14,10 +14,12 @@
 
 #include "cobalt/common/features/starboard_features_initialization.h"
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <variant>
 
+#include "base/numerics/safe_conversions.h"
 #include "cobalt/common/features/features.h"
 #include "starboard/common/log.h"
 #include "starboard/extension/features.h"
@@ -25,7 +27,7 @@
 
 namespace cobalt::features {
 namespace {
-typedef std::variant<bool, int, double, std::string, base::TimeDelta>
+typedef std::variant<bool, int, double, std::string, base::TimeDelta, size_t>
     WrapperValue;
 
 // Helper struct to assemble SbFeatureParam objects. This structure will deduce
@@ -44,7 +46,7 @@ struct SbParamWrapper {
                            T param_value) {
     static_assert(!std::is_same_v<T, T>,
                   "Unsupported type for SbParamWrapper. Must be one of: bool, "
-                  "int, double, std::string, base::TimeDelta");
+                  "int, double, std::string, base::TimeDelta, size_t");
   }
 
   // Template getter function to retrieve the most up-to-date value for
@@ -53,7 +55,7 @@ struct SbParamWrapper {
   T GetValue() const;
 };
 
-// Specialized template constructors for the 5 supported types.
+// Specialized template constructors for the 6 supported types.
 template <>
 constexpr SbParamWrapper::SbParamWrapper(const base::Feature* feature,
                                          const char* name,
@@ -99,7 +101,16 @@ constexpr SbParamWrapper::SbParamWrapper(const base::Feature* feature,
       type(SbFeatureParamTypeTime),
       default_value(param_value) {}
 
-// Specialized GetValue() definitions for the 5 supported types.
+template <>
+constexpr SbParamWrapper::SbParamWrapper(const base::Feature* feature,
+                                         const char* name,
+                                         size_t param_value)
+    : feature(feature),
+      param_name(name),
+      type(SbFeatureParamTypeSizeT),
+      default_value(param_value) {}
+
+// Specialized GetValue() definitions for the 6 supported types.
 template <>
 bool SbParamWrapper::GetValue() const {
   return base::GetFieldTrialParamByFeatureAsBool(*feature, param_name,
@@ -127,6 +138,14 @@ template <>
 base::TimeDelta SbParamWrapper::GetValue() const {
   return (base::GetFieldTrialParamByFeatureAsTimeDelta(
       *feature, param_name, std::get<base::TimeDelta>(default_value)));
+}
+
+// Mirrors base::FeatureParam<size_t>::GetWithoutCache().
+template <>
+size_t SbParamWrapper::GetValue() const {
+  return base::checked_cast<size_t>(base::GetFieldTrialParamByFeatureAsInt(
+      *feature, param_name,
+      base::checked_cast<int>(std::get<size_t>(default_value))));
 }
 
 }  // namespace
@@ -172,7 +191,7 @@ void InitializeStarboardFeatures() {
   }
 
   DCHECK_EQ(extension_api->name, std::string(kStarboardExtensionFeaturesName));
-  DCHECK_EQ(extension_api->version, 1u);
+  DCHECK_GE(extension_api->version, 1u);
   DCHECK(extension_api->InitializeStarboardFeatures);
 
   std::vector<SbFeature> features;
@@ -189,6 +208,17 @@ void InitializeStarboardFeatures() {
   }
 
   for (const SbParamWrapper& wrapper : kStarboardParams) {
+    // size_t parameters were added in v2; skip them on v1 implementations.
+    if (wrapper.type == SbFeatureParamTypeSizeT && extension_api->version < 2) {
+      LOG(WARNING) << "Parameter " << wrapper.param_name
+                   << " has type size_t, which requires version 2 of the "
+                      "Features extension, but version "
+                   << extension_api->version
+                   << " is present. The parameter will not be pushed to "
+                      "Starboard.";
+      continue;
+    }
+
     SbFeatureParam param{wrapper.feature->name, wrapper.param_name,
                          wrapper.type};
 
@@ -220,6 +250,9 @@ void InitializeStarboardFeatures() {
       case SbFeatureParamTypeTime:
         param.value.time_value =
             wrapper.GetValue<base::TimeDelta>().InMicroseconds();
+        break;
+      case SbFeatureParamTypeSizeT:
+        param.value.size_t_value = wrapper.GetValue<size_t>();
         break;
       default:
         LOG(ERROR)

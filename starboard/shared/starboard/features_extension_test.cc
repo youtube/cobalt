@@ -14,6 +14,9 @@
 
 #include "starboard/shared/starboard/features_extension.h"
 
+#include <cstddef>
+#include <limits>
+
 #include "starboard/extension/features.h"
 #include "starboard/shared/starboard/feature_list.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -26,7 +29,7 @@ TEST(FeaturesExtensionTest, InitializeFeatures) {
       static_cast<const StarboardExtensionFeaturesApi*>(GetFeaturesApi());
   ASSERT_NE(extension_api, nullptr);
   EXPECT_STREQ(extension_api->name, kStarboardExtensionFeaturesName);
-  EXPECT_EQ(extension_api->version, 1u);
+  EXPECT_EQ(extension_api->version, 2u);
   ASSERT_NE(extension_api->InitializeStarboardFeatures, nullptr);
 
   SbFeature test_feature = {"ExtensionTestFeature", true};
@@ -44,6 +47,28 @@ TEST(FeaturesExtensionTest, InitializeFeatures) {
   const features::SbFeatureParamExt<bool> test_param_ext(test_feature,
                                                          "TestParam");
   EXPECT_TRUE(test_param_ext.Get());
+}
+
+TEST(FeaturesExtensionTest, InitializeSizeTParam) {
+  const auto* extension_api =
+      static_cast<const StarboardExtensionFeaturesApi*>(GetFeaturesApi());
+  ASSERT_NE(extension_api, nullptr);
+  ASSERT_GE(extension_api->version, 2u);
+  ASSERT_NE(extension_api->InitializeStarboardFeatures, nullptr);
+
+  SbFeature test_feature = {"ExtensionTestSizeTFeature", true};
+
+  SbFeatureParam test_param = {};
+  test_param.feature_name = "ExtensionTestSizeTFeature";
+  test_param.param_name = "TestSizeTParam";
+  test_param.type = SbFeatureParamTypeSizeT;
+  test_param.value.size_t_value = std::numeric_limits<size_t>::max();
+
+  extension_api->InitializeStarboardFeatures(&test_feature, 1, &test_param, 1);
+
+  const features::SbFeatureParamExt<size_t> test_param_ext(test_feature,
+                                                           "TestSizeTParam");
+  EXPECT_EQ(test_param_ext.Get(), std::numeric_limits<size_t>::max());
 }
 
 }  // namespace

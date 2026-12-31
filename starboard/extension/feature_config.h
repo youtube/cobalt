@@ -218,13 +218,14 @@ FEATURE_LIST_END
 //
 // where:
 //
-// - `T` is the value type of the parameter.  The five supported types are:
+// - `T` is the value type of the parameter.  The six supported types are:
 //
 //    - bool
 //    - int
 //    - std::string
 //    - double
 //    - base::TimeDelta (represented as int64_t below Starboard)
+//    - size_t
 //
 // When wanting to use base::TimeDelta, use the
 // |STARBOARD_FEATURE_PARAM_TIME_TYPE| macro. Starboard does not support
