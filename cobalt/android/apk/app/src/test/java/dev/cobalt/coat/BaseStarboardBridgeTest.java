@@ -50,6 +50,8 @@ import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.SimpleTimeZone;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
@@ -788,6 +790,182 @@ public class BaseStarboardBridgeTest {
       serviceThread1.join(5000);
       serviceThread2.quitSafely();
       serviceThread2.join(5000);
+    }
+  }
+
+  private void runLifecycleDuringSlowOpen(
+      Runnable lifecycleAction,
+      TestLifecycleCobaltService service,
+      CountDownLatch factoryEntered,
+      CountDownLatch releaseFactory,
+      Looper serviceLooper)
+      throws Exception {
+    Handler serviceHandler = new Handler(serviceLooper);
+    bridge.registerCobaltService(
+        new CobaltService.Factory() {
+          @Override
+          public CobaltService createCobaltService(long nativeService) {
+            factoryEntered.countDown();
+            try {
+              assertTrue(releaseFactory.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new RuntimeException(e);
+            }
+            return service;
+          }
+
+          @Override
+          public String getServiceName() {
+            return "slowService";
+          }
+        });
+
+    serviceHandler.post(() -> bridge.openCobaltService(701L, "slowService"));
+    Thread driver = new Thread(() -> Shadows.shadowOf(serviceLooper).idle());
+    driver.start();
+    try {
+      assertTrue(factoryEntered.await(5, TimeUnit.SECONDS));
+      lifecycleAction.run();
+    } finally {
+      releaseFactory.countDown();
+      driver.join(5000);
+    }
+    assertFalse(driver.isAlive());
+    Shadows.shadowOf(serviceLooper).idle();
+  }
+
+  @Test
+  public void openCobaltService_onActivityStopWhileOpening_queuesSuspendOnServiceLooper()
+      throws Exception {
+    HandlerThread serviceThread = new HandlerThread("CobaltPlatformServiceSuspendRaceTest");
+    serviceThread.start();
+    try {
+      Looper serviceLooper = serviceThread.getLooper();
+      AtomicReference<Looper> suspendLooper = new AtomicReference<>();
+      TestLifecycleCobaltService service =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void beforeSuspend() {
+              super.beforeSuspend();
+              suspendLooper.set(Looper.myLooper());
+            }
+          };
+      Activity activity = mock(Activity.class);
+      bridge.onActivityCreate(activity);
+      bridge.onActivityStart(activity);
+
+      runLifecycleDuringSlowOpen(
+          () -> bridge.onActivityStop(activity),
+          service,
+          new CountDownLatch(1),
+          new CountDownLatch(1),
+          serviceLooper);
+
+      assertEquals(1, service.suspendCount);
+      assertEquals(serviceLooper, suspendLooper.get());
+    } finally {
+      serviceThread.quitSafely();
+      serviceThread.join(5000);
+    }
+  }
+
+  @Test
+  public void openCobaltService_onActivityStartWhileOpening_queuesResumeOnServiceLooper()
+      throws Exception {
+    HandlerThread serviceThread = new HandlerThread("CobaltPlatformServiceResumeRaceTest");
+    serviceThread.start();
+    try {
+      Looper serviceLooper = serviceThread.getLooper();
+      AtomicReference<Looper> resumeLooper = new AtomicReference<>();
+      TestLifecycleCobaltService service =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void beforeStartOrResume() {
+              super.beforeStartOrResume();
+              resumeLooper.set(Looper.myLooper());
+            }
+          };
+      Activity activity = mock(Activity.class);
+      bridge.onActivityCreate(activity);
+
+      runLifecycleDuringSlowOpen(
+          () -> bridge.onActivityStart(activity),
+          service,
+          new CountDownLatch(1),
+          new CountDownLatch(1),
+          serviceLooper);
+
+      assertEquals(1, service.startOrResumeCount);
+      assertEquals(serviceLooper, resumeLooper.get());
+    } finally {
+      serviceThread.quitSafely();
+      serviceThread.join(5000);
+    }
+  }
+
+  @Test
+  public void openCobaltService_closeAllWhileOpening_queuesCloseOnServiceLooper() throws Exception {
+    HandlerThread serviceThread = new HandlerThread("CobaltPlatformServiceCloseRaceTest");
+    serviceThread.start();
+    try {
+      Looper serviceLooper = serviceThread.getLooper();
+      AtomicReference<Looper> closeLooper = new AtomicReference<>();
+      TestLifecycleCobaltService service =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void close() {
+              super.close();
+              closeLooper.set(Looper.myLooper());
+            }
+          };
+
+      runLifecycleDuringSlowOpen(
+          () -> bridge.closeAllCobaltService(),
+          service,
+          new CountDownLatch(1),
+          new CountDownLatch(1),
+          serviceLooper);
+
+      assertEquals(1, service.closeCount);
+      assertEquals(serviceLooper, closeLooper.get());
+    } finally {
+      serviceThread.quitSafely();
+      serviceThread.join(5000);
+    }
+  }
+
+  @Test
+  public void openCobaltService_onActivityDestroyWhileOpening_queuesCloseOnServiceLooper()
+      throws Exception {
+    HandlerThread serviceThread = new HandlerThread("CobaltPlatformServiceDestroyRaceTest");
+    serviceThread.start();
+    try {
+      Looper serviceLooper = serviceThread.getLooper();
+      AtomicReference<Looper> closeLooper = new AtomicReference<>();
+      TestLifecycleCobaltService service =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void close() {
+              super.close();
+              closeLooper.set(Looper.myLooper());
+            }
+          };
+      Activity activity = mock(Activity.class);
+      bridge.onActivityCreate(activity);
+
+      runLifecycleDuringSlowOpen(
+          () -> bridge.onActivityDestroy(activity),
+          service,
+          new CountDownLatch(1),
+          new CountDownLatch(1),
+          serviceLooper);
+
+      assertEquals(1, service.closeCount);
+      assertEquals(serviceLooper, closeLooper.get());
+    } finally {
+      serviceThread.quitSafely();
+      serviceThread.join(5000);
     }
   }
 
