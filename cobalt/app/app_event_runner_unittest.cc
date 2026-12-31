@@ -28,10 +28,15 @@
 #if BUILDFLAG(IS_STARBOARD)
 #include <vector>
 
+#include "base/features.h"
 #include "base/memory/memory_pressure_listener.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_feature_list.h"
+#include "cobalt/browser/h5vcc_memory/low_memory_manager.h"
 #include "cobalt/memory/starboard_os_signal_evaluator.h"
 #include "components/memory_pressure/multi_source_memory_pressure_monitor.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #endif
 
 using testing::_;
@@ -288,12 +293,34 @@ TEST_F(AppEventRunnerTest, OnLowMemory) {
 }
 
 #if BUILDFLAG(IS_STARBOARD)
+class TestLowMemoryListener : public h5vcc_memory::mojom::LowMemoryListener {
+ public:
+  TestLowMemoryListener() : receiver_(this) {}
+
+  mojo::PendingRemote<h5vcc_memory::mojom::LowMemoryListener>
+  BindNewPipeAndPassRemote() {
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  void OnLowMemory() override { ++notifications_count_; }
+
+  int notifications_count() const { return notifications_count_; }
+
+ private:
+  mojo::Receiver<h5vcc_memory::mojom::LowMemoryListener> receiver_;
+  int notifications_count_ = 0;
+};
+
 // Covers a Starboard platform delivering back-to-back kSbEventTypeLowMemory
 // events with completion callbacks while the storm shield is active: only the
 // first event dispatches CRITICAL to listeners, while both events synchronously
 // run the partner's event->data callback so Starboard never hangs.
 TEST_F(AppEventRunnerTest,
        OnLowMemoryThrottlesDuplicateStormWhilePreservingEventCallback) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
+  base::HistogramTester histogram_tester;
   CreateTestShell(true /* is_visible */);
 
   ::memory_pressure::MultiSourceMemoryPressureMonitor monitor;
@@ -322,6 +349,34 @@ TEST_F(AppEventRunnerTest,
   runner_->OnLowMemory(&event);
   EXPECT_EQ(dispatches.size(), 1u);
   EXPECT_EQ(callback_count, 2);
+  histogram_tester.ExpectTotalCount("Cobalt.Memory.StarboardLowMemoryInterval",
+                                    1);
+}
+
+// Covers startup, teardown, or --browser-test when adaptive backoff is enabled
+// but no StarboardOsSignalEvaluator is registered: OnLowMemory must fall back
+// to direct MemoryPressureListener dispatch and local JS/PartitionAlloc
+// reclaim.
+TEST_F(AppEventRunnerTest,
+       OnLowMemoryWithoutEvaluatorRunsFallbackLocalReclaim) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
+  base::HistogramTester histogram_tester;
+  CreateTestShell(true /* is_visible */);
+
+  TestLowMemoryListener listener;
+  cobalt::browser::LowMemoryManager::GetInstance()->AddListener(
+      listener.BindNewPipeAndPassRemote());
+
+  SbEvent event = {kSbEventTypeLowMemory, 0, nullptr};
+  runner_->OnLowMemory(&event);
+  runner_->OnLowMemory(&event);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(listener.notifications_count(), 2);
+  histogram_tester.ExpectTotalCount("Cobalt.Memory.StarboardLowMemoryInterval",
+                                    1);
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
 

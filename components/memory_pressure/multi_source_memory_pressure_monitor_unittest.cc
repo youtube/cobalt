@@ -119,9 +119,11 @@ TEST(MultiSourceMemoryPressureMonitorTest,
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMemoryPressureCooldown,
-      {{"cooldown-seconds", "35"}});
+  feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltAdaptiveMemoryPressureBackoff, {}},
+       {base::features::kCobaltMemoryPressureCooldown,
+        {{"cooldown-seconds", "35"}}}},
+      {});
 
   MultiSourceMemoryPressureMonitor monitor;
   MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
@@ -192,6 +194,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoffBypassesOnProcessMemoryGrowth) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
@@ -259,6 +264,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoffBypassesOnEmergencySystemAvailDrop) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
@@ -305,6 +313,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoffResetsOnQuietPeriodNotMidStormDrop) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
@@ -364,6 +375,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoffNonProcFallbackCapsAt30Seconds) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   monitor.SetMemorySnapshotGetterForTesting(base::BindLambdaForTesting([]() {
@@ -445,6 +459,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoffDoublesFor10sPeriodicEvaluator) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   monitor.SetMemorySnapshotGetterForTesting(base::BindLambdaForTesting([]() {
@@ -504,6 +521,9 @@ TEST(MultiSourceMemoryPressureMonitorTest,
      CobaltAdaptiveBackoff5sStormWithJitterDoesNotFalseReset) {
   base::test::TaskEnvironment task_environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
 
   MultiSourceMemoryPressureMonitor monitor;
   monitor.SetMemorySnapshotGetterForTesting(base::BindLambdaForTesting([]() {
@@ -545,6 +565,168 @@ TEST(MultiSourceMemoryPressureMonitorTest,
   task_environment.FastForwardBy(base::Seconds(5));
   fire_critical();  // t=20.01s -> dispatches (3), doubles backoff to 20s
   ASSERT_EQ(dispatch_count, 3);
+}
+
+// Covers Finch parameter overrides for CobaltAdaptiveMemoryPressureBackoff:
+// custom initial_backoff_seconds, growth_bypass_mb, emergency_avail_mb, and
+// emergency_avail_drop_mb must all take effect in place of compiled defaults.
+TEST(MultiSourceMemoryPressureMonitorTest,
+     CobaltAdaptiveBackoffRespectsCustomFeatureParams) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff,
+      {
+          {"CobaltAdaptiveMemoryPressureBackoff_initial_backoff_seconds", "2"},
+          {"CobaltAdaptiveMemoryPressureBackoff_growth_bypass_mb", "8"},
+          {"CobaltAdaptiveMemoryPressureBackoff_emergency_avail_mb", "48"},
+          {"CobaltAdaptiveMemoryPressureBackoff_emergency_avail_drop_mb", "6"},
+      });
+
+  MultiSourceMemoryPressureMonitor monitor;
+  MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
+      .process_bytes = 250ULL * 1024 * 1024,
+      .system_available_bytes = 56ULL * 1024 * 1024,
+  };
+  monitor.SetMemorySnapshotGetterForTesting(
+      base::BindLambdaForTesting([&]() { return snapshot; }));
+
+  int dispatch_count = 0;
+  monitor.SetDispatchCallbackForTesting(base::BindLambdaForTesting(
+      [&](base::MemoryPressureListener::MemoryPressureLevel) {
+        ++dispatch_count;
+      }));
+
+  auto voter = monitor.CreateVoter();
+  auto fire_critical = [&]() {
+    voter->SetVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+                   true);
+    voter->SetVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
+                   false);
+  };
+
+  fire_critical();  // t=0s -> dispatches (1), custom initial_backoff = 2s
+  ASSERT_EQ(dispatch_count, 1);
+
+  task_environment.FastForwardBy(base::Seconds(1));
+  fire_critical();  // +1s -> suppressed (< 2s)
+  EXPECT_EQ(dispatch_count, 1);
+
+  task_environment.FastForwardBy(base::Seconds(1));
+  fire_critical();  // +2s -> dispatches (2), next backoff = 4s
+  ASSERT_EQ(dispatch_count, 2);
+
+  // +8 MiB growth bypasses custom 4s backoff immediately.
+  task_environment.FastForwardBy(base::Seconds(1));
+  snapshot.process_bytes += 8ULL * 1024 * 1024;
+  fire_critical();  // dispatches (3)
+  ASSERT_EQ(dispatch_count, 3);
+
+  // Drop from 56 MiB -> 49 MiB stays above custom 48 MiB floor (suppressed).
+  task_environment.FastForwardBy(base::Seconds(1));
+  snapshot.system_available_bytes = 49ULL * 1024 * 1024;
+  fire_critical();
+  EXPECT_EQ(dispatch_count, 3);
+
+  // Drop from 56 MiB -> 47 MiB (< 48 MiB floor and >= 6 MiB drop) bypasses.
+  task_environment.FastForwardBy(base::Seconds(1));
+  snapshot.system_available_bytes = 47ULL * 1024 * 1024;
+  fire_critical();
+  ASSERT_EQ(dispatch_count, 4);
+}
+
+// Covers tight-RAM embedded devices whose MemAvailable starts or lingers below
+// 64 MiB without another 16 MiB drop: active backoff caps at initial_backoff
+// (5s) and emits Cobalt.Memory.AdaptiveBackoffOutcome telemetry.
+TEST(MultiSourceMemoryPressureMonitorTest,
+     CobaltAdaptiveBackoffTightRamCapsBackoffAndEmitsOutcome) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
+  base::HistogramTester histogram_tester;
+
+  MultiSourceMemoryPressureMonitor monitor;
+  MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot{
+      .process_bytes = 250ULL * 1024 * 1024,
+      .system_available_bytes = 120ULL * 1024 * 1024,
+  };
+  monitor.SetMemorySnapshotGetterForTesting(
+      base::BindLambdaForTesting([&]() { return snapshot; }));
+
+  int dispatch_count = 0;
+  monitor.SetDispatchCallbackForTesting(base::BindLambdaForTesting(
+      [&](base::MemoryPressureListener::MemoryPressureLevel) {
+        ++dispatch_count;
+      }));
+
+  auto voter = monitor.CreateVoter();
+  auto fire_critical = [&]() {
+    voter->SetVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+                   true);
+    voter->SetVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
+                   false);
+  };
+
+  fire_critical();  // t=0s -> kDispatchedInitial, backoff=5s
+  task_environment.FastForwardBy(base::Seconds(5));
+  fire_critical();  // t=5s -> kDispatchedTimer, backoff=10s
+  task_environment.FastForwardBy(base::Seconds(10));
+  fire_critical();  // t=15s -> kDispatchedTimer, backoff=20s
+  ASSERT_EQ(dispatch_count, 3);
+
+  // MemAvailable falls to 48 MiB (< 64 MiB floor, >= 16 MiB drop): emergency
+  // bypass fires immediately and resets backoff.
+  task_environment.FastForwardBy(base::Seconds(2));
+  snapshot.system_available_bytes = 48ULL * 1024 * 1024;
+  fire_critical();  // t=17s -> kDispatchedEmergencyAvail (4)
+  ASSERT_EQ(dispatch_count, 4);
+
+  // While MemAvailable lingers at 46 MiB (< 64 MiB, only 2 MiB drop), ticks
+  // stay capped at 5s rather than backing off to 10s/20s/60s.
+  snapshot.system_available_bytes = 46ULL * 1024 * 1024;
+  task_environment.FastForwardBy(base::Seconds(3));
+  fire_critical();  // +3s -> kSuppressed
+  EXPECT_EQ(dispatch_count, 4);
+  task_environment.FastForwardBy(base::Seconds(2));
+  fire_critical();  // +5s -> dispatches (5)
+  ASSERT_EQ(dispatch_count, 5);
+  task_environment.FastForwardBy(base::Seconds(5));
+  fire_critical();  // +5s again -> dispatches (6) because tight RAM caps at 5s
+  ASSERT_EQ(dispatch_count, 6);
+
+  // Even if current_backoff_ is elevated on comfortable RAM and MemAvailable
+  // drops to 55 MiB without hitting the 16 MiB drop threshold (e.g., from 68
+  // MiB), tight RAM caps backoff from 10s to 5s and emits TightRamCap.
+  snapshot.system_available_bytes = 68ULL * 1024 * 1024;
+  task_environment.FastForwardBy(base::Seconds(5));
+  fire_critical();  // dispatches (7), current_backoff_ becomes 10s
+  ASSERT_EQ(dispatch_count, 7);
+  task_environment.FastForwardBy(base::Seconds(5));
+  snapshot.system_available_bytes = 55ULL * 1024 * 1024;
+  fire_critical();  // 5s < 10s uncapped, 13 MiB < 16 MiB drop -> TightRamCap!
+  ASSERT_EQ(dispatch_count, 8);
+
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.Memory.AdaptiveBackoffOutcome",
+      MultiSourceMemoryPressureMonitor::AdaptiveBackoffOutcome::
+          kDispatchedInitial,
+      1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.Memory.AdaptiveBackoffOutcome",
+      MultiSourceMemoryPressureMonitor::AdaptiveBackoffOutcome::
+          kDispatchedEmergencyAvail,
+      1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.Memory.AdaptiveBackoffOutcome",
+      MultiSourceMemoryPressureMonitor::AdaptiveBackoffOutcome::
+          kDispatchedTightRamCap,
+      1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.Memory.AdaptiveBackoffOutcome",
+      MultiSourceMemoryPressureMonitor::AdaptiveBackoffOutcome::kSuppressed, 1);
 }
 #endif
 

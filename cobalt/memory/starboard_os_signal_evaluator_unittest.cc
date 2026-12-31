@@ -17,10 +17,13 @@
 #include <memory>
 #include <vector>
 
+#include "base/features.h"
 #include "base/memory/memory_pressure_listener.h"
 #include "base/run_loop.h"
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "components/memory_pressure/multi_source_memory_pressure_monitor.h"
@@ -33,7 +36,10 @@ namespace cobalt::memory {
 class StarboardOsSignalEvaluatorTest : public testing::Test {
  public:
   StarboardOsSignalEvaluatorTest()
-      : task_environment_(base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+      : task_environment_(base::test::TaskEnvironment::TimeSource::MOCK_TIME) {
+    feature_list_.InitAndEnableFeature(
+        base::features::kCobaltAdaptiveMemoryPressureBackoff);
+  }
 
   void SetUp() override {
     snapshot_.process_bytes = 220ULL * 1024 * 1024;
@@ -55,6 +61,7 @@ class StarboardOsSignalEvaluatorTest : public testing::Test {
   }
 
  protected:
+  base::test::ScopedFeatureList feature_list_;
   base::test::TaskEnvironment task_environment_;
   ::memory_pressure::MultiSourceMemoryPressureMonitor::MemorySnapshot snapshot_;
   std::unique_ptr<::memory_pressure::MultiSourceMemoryPressureMonitor> monitor_;
@@ -151,6 +158,33 @@ TEST_F(StarboardOsSignalEvaluatorTest,
 
   other_voter->SetVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
                        false);
+}
+
+// Covers suppressed 5s storm ticks under adaptive backoff: suppressed signals
+// must not toggle the aggregator vote NONE -> CRITICAL -> NONE, preventing
+// bogus ~0ms samples in Memory.PressureWindowDuration.CriticalToNone.
+TEST_F(StarboardOsSignalEvaluatorTest,
+       SuppressedStormDoesNotChurnLevelReporterHistograms) {
+  base::HistogramTester histogram_tester;
+
+  EXPECT_TRUE(StarboardOsSignalEvaluator::TryHandleLowMemory());
+  ASSERT_EQ(dispatches_.size(), 1u);
+  histogram_tester.ExpectTotalCount(
+      "Memory.PressureWindowDuration.CriticalToNone", 1);
+
+  for (int i = 0; i < 3; ++i) {
+    task_environment_.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(StarboardOsSignalEvaluator::TryHandleLowMemory());
+  }
+
+  EXPECT_EQ(dispatches_.size(), 1u);
+  histogram_tester.ExpectTotalCount(
+      "Memory.PressureWindowDuration.CriticalToNone", 1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.Memory.AdaptiveBackoffOutcome",
+      ::memory_pressure::MultiSourceMemoryPressureMonitor::
+          AdaptiveBackoffOutcome::kSuppressed,
+      3);
 }
 
 }  // namespace cobalt::memory

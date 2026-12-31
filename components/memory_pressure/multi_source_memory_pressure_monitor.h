@@ -69,6 +69,24 @@ class MultiSourceMemoryPressureMonitor
   void SetDispatchCallbackForTesting(const DispatchCallback& callback);
 
 #if BUILDFLAG(IS_COBALT)
+  // Outcome of adaptive memory pressure backoff evaluation recorded to
+  // Cobalt.Memory.AdaptiveBackoffOutcome.
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  // LINT.IfChange(CobaltAdaptiveMemoryPressureOutcome)
+  enum class AdaptiveBackoffOutcome {
+    kDispatchedInitial = 0,
+    kDispatchedEscalation = 1,
+    kDispatchedQuietRecovery = 2,
+    kDispatchedGrowth = 3,
+    kDispatchedEmergencyAvail = 4,
+    kDispatchedTightRamCap = 5,
+    kDispatchedTimer = 6,
+    kSuppressed = 7,
+    kMaxValue = kSuppressed,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:CobaltAdaptiveMemoryPressureOutcome)
+
   struct MemorySnapshot {
     uint64_t process_bytes = 0;
     uint64_t system_available_bytes = 0;
@@ -76,6 +94,12 @@ class MultiSourceMemoryPressureMonitor
   using MemorySnapshotGetter = base::RepeatingCallback<MemorySnapshot()>;
 
   void SetMemorySnapshotGetterForTesting(MemorySnapshotGetter getter);
+
+  // Pre-checks whether a one-shot evaluator signal at |level| would dispatch
+  // under the current cooldown/backoff policy. When suppressed, records the
+  // incoming signal timestamp, suppression count, and UMA outcome without
+  // mutating aggregator votes so level-change reporting does not churn.
+  bool TryPrepareOneShotSignal(MemoryPressureLevel level);
 
   uint64_t dispatch_count() const {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -110,8 +134,18 @@ class MultiSourceMemoryPressureMonitor
   std::unique_ptr<SystemMemoryPressureEvaluator> system_evaluator_;
 
 #if BUILDFLAG(IS_COBALT)
+  struct AdaptiveBackoffDecision {
+    bool allow = false;
+    AdaptiveBackoffOutcome outcome = AdaptiveBackoffOutcome::kSuppressed;
+    base::TimeDelta next_backoff;
+  };
+
   base::TimeDelta GetCooldownPeriod() const;
   MemorySnapshot ReadMemorySnapshot();
+  AdaptiveBackoffDecision EvaluateAdaptiveBackoff(
+      MemoryPressureLevel level,
+      const MemorySnapshot& snapshot,
+      base::TimeTicks now) const;
 
   // The timestamp of the last dispatched notification.
   base::TimeTicks last_dispatch_time_;

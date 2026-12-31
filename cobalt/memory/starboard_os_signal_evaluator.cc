@@ -56,6 +56,7 @@ StarboardOsSignalEvaluator::StarboardOsSignalEvaluator(
 
   auto& state = GetActiveEvaluatorState();
   base::AutoLock auto_lock(state.lock);
+  DCHECK(!state.evaluator);
   state.evaluator = this;
   state.task_runner = base::SequencedTaskRunner::GetCurrentDefault();
   state.weak_ptr = weak_ptr_factory_.GetWeakPtr();
@@ -110,6 +111,13 @@ bool StarboardOsSignalEvaluator::TryHandleLowMemory(
 
 bool StarboardOsSignalEvaluator::OnLowMemory(base::OnceClosure on_dispatched) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!monitor_->TryPrepareOneShotSignal(
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL)) {
+    VLOG(1) << "StarboardOsSignalEvaluator: Suppressed duplicate low-memory "
+               "signal under adaptive backoff.";
+    return false;
+  }
+
   const uint64_t dispatches_before = monitor_->dispatch_count();
 
   SetCurrentVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
@@ -120,8 +128,7 @@ bool StarboardOsSignalEvaluator::OnLowMemory(base::OnceClosure on_dispatched) {
   SetCurrentVote(base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE);
   SendCurrentVote(/*notify=*/false);
 
-  const bool dispatched = monitor_->dispatch_count() != dispatches_before;
-  if (!dispatched) {
+  if (monitor_->dispatch_count() == dispatches_before) {
     VLOG(1) << "StarboardOsSignalEvaluator: Suppressed duplicate low-memory "
                "signal under adaptive backoff.";
     return false;
