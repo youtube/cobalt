@@ -184,6 +184,12 @@ STARBOARD_FEATURE(kRestartPlaybackOnAudioThresholdGrowth,
                   "RestartPlaybackOnAudioThresholdGrowth",
                   true)
 
+// By default, when no max video size is provided, MediaCodec is configured with
+// a landscape KEY_MAX_WIDTH/KEY_MAX_HEIGHT. Some decoders that are kept over a
+// seek then crop a larger portrait video. Set the following variable to true to
+// use a square with the longer side for AV1.
+STARBOARD_FEATURE(kSquareAv1MaxVideoSize, "SquareAv1MaxVideoSize", false)
+
 // By default, stub audio decoder is disabled.
 STARBOARD_FEATURE(kUseStubAudioDecoder, "UseStubAudioDecoder", false)
 
