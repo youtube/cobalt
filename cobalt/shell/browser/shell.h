@@ -358,8 +358,9 @@ class Shell : public WebContentsDelegate, public WebContentsObserver {
   void ShowImageSplashScreen();
   // Stops the splash screen video played natively, if any, and switches to the
   // main WebContents, even if it hasn't loaded yet, e.g., when the video fails
-  // to play: there's no other splash screen to fall back to. The startup
-  // timings of the launch aren't recorded.
+  // to play: there's no other splash screen to fall back to. Of the startup
+  // timings of the launch, only when the main WebContents is both visible and
+  // ready is recorded.
   void SwitchFromNativeSplashVideo();
 
   std::unique_ptr<JavaScriptDialogManager> dialog_manager_;

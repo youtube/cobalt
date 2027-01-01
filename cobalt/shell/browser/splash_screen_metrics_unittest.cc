@@ -28,6 +28,9 @@ namespace {
 using Event = SplashScreenMetrics::Event;
 using SwitchTrigger = SplashScreenMetrics::SwitchTrigger;
 
+constexpr char kMainVisibleAndReady[] =
+    "Cobalt.Startup.Timeline.MainVisibleAndReady";
+
 class SplashScreenMetricsTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -255,6 +258,115 @@ TEST_F(SplashScreenMetricsTest, MainReadyWithoutSplashScreen) {
   metrics->MarkEvent(Event::kMainReady);  // t=2000
 
   ExpectTimeMs("Cobalt.Startup.Timeline.MainReady.NoSplash", 2000);
+}
+
+TEST_F(SplashScreenMetricsTest, MainVisibleAndReadyWhenReadyAfterSwitch) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/true, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(1000);
+  metrics->OnSwitchedToMain(SwitchTrigger::kMainLoaded);  // t=1000
+  histogram_tester_.ExpectTotalCount(kMainVisibleAndReady, 0);
+
+  AdvanceMs(500);
+  metrics->MarkEvent(Event::kMainReady);  // t=1500
+  ExpectTimeMs(kMainVisibleAndReady, 1500);
+
+  AdvanceMs(100);
+  metrics->MarkEvent(Event::kMainReady);  // Ignored.
+  ExpectTimeMs(kMainVisibleAndReady, 1500);
+}
+
+TEST_F(SplashScreenMetricsTest, MainVisibleAndReadyWhenReadyBeforeSwitch) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/true, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(300);
+  metrics->MarkEvent(Event::kMainReady);  // t=300
+  histogram_tester_.ExpectTotalCount(kMainVisibleAndReady, 0);
+
+  // The histogram is the same one when the splash screen plays a video.
+  AdvanceMs(200);
+  metrics->MarkEvent(Event::kSplashVideoStarted);  // t=500
+  AdvanceMs(500);
+  metrics->OnSwitchedToMain(SwitchTrigger::kTimer);  // t=1000
+  ExpectTimeMs(kMainVisibleAndReady, 1000);
+}
+
+TEST_F(SplashScreenMetricsTest, MainVisibleAndReadyWithoutSplashScreen) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/false, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(300);
+  metrics->MarkEvent(Event::kMainReady);  // t=300
+  histogram_tester_.ExpectTotalCount(kMainVisibleAndReady, 0);
+
+  // It's visible from its first paint, even if it hasn't loaded yet.
+  AdvanceMs(300);
+  metrics->MarkEvent(Event::kMainFirstPaint);  // t=600
+  ExpectTimeMs(kMainVisibleAndReady, 600);
+
+  AdvanceMs(200);
+  metrics->MarkEvent(Event::kMainLoaded);  // t=800
+  ExpectTimeMs(kMainVisibleAndReady, 600);
+}
+
+TEST_F(SplashScreenMetricsTest,
+       MainVisibleAndReadyWithoutSplashScreenConcealedBeforeLoaded) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/false, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(600);
+  metrics->MarkEvent(Event::kMainFirstPaint);  // t=600
+  AdvanceMs(100);
+  metrics->MarkEvent(Event::kMainReady);  // t=700
+  metrics->Invalidate();
+  AdvanceMs(100);
+  metrics->MarkEvent(Event::kMainLoaded);  // t=800
+
+  // Unlike the timeline of the main WebContents, it was recorded by then.
+  ExpectTimeMs(kMainVisibleAndReady, 700);
+  histogram_tester_.ExpectTotalCount(
+      "Cobalt.Startup.Timeline.MainVisible.NoSplash", 0);
+}
+
+TEST_F(SplashScreenMetricsTest, OnlyMainVisibleAndReadyAfterLosingSplash) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/true, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  metrics->MarkEvent(Event::kSplashStart);  // t=0
+  AdvanceMs(400);
+  metrics->OnSplashScreenLost();
+  metrics->OnSwitchedToMain(SwitchTrigger::kSplashClosed);  // t=400
+  AdvanceMs(600);
+  metrics->MarkEvent(Event::kMainLoaded);  // t=1000
+  AdvanceMs(500);
+  metrics->MarkEvent(Event::kMainReady);  // t=1500
+
+  ExpectTimeMs(kMainVisibleAndReady, 1500);
+  EXPECT_EQ(histogram_tester_.GetTotalCountsForPrefix("Cobalt.Startup.").size(),
+            1u);
+  EXPECT_TRUE(histogram_tester_.GetTotalCountsForPrefix("Cobalt.SplashScreen.")
+                  .empty());
+}
+
+TEST_F(SplashScreenMetricsTest, MainVisibleAndReadyNotRecordedAfterInvalidate) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/true, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(1000);
+  metrics->OnSwitchedToMain(SwitchTrigger::kTimer);  // t=1000
+  metrics->Invalidate();
+  AdvanceMs(500);
+  metrics->MarkEvent(Event::kMainReady);  // t=1500
+
+  histogram_tester_.ExpectTotalCount(kMainVisibleAndReady, 0);
 }
 
 TEST_F(SplashScreenMetricsTest, NotRecordedWhenStartedHidden) {

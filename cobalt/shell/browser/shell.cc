@@ -1055,10 +1055,10 @@ void Shell::SwitchFromNativeSplashVideo() {
   native_splash_video_player_.reset();
   awaiting_splash_video_first_frame_ = false;
   // The startup timings of a launch that loses its splash screen early aren't
-  // comparable to the others'. Cobalt.SplashScreen.NativeVideo.Outcome records
-  // why.
+  // comparable to the others', except for when the main WebContents is both
+  // visible and ready. Cobalt.SplashScreen.NativeVideo.Outcome records why.
   if (splash_screen_metrics_) {
-    splash_screen_metrics_->Invalidate();
+    splash_screen_metrics_->OnSplashScreenLost();
   }
   // The main WebContents shows instead, even if it hasn't loaded yet, as
   // without a splash screen. The trigger isn't recorded, as the startup

@@ -1346,6 +1346,23 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Startup.Timeline.MainVisibleAndReady" units="ms"
+    expires_after="never">
+  <owner>borongchen@google.com</owner>
+  <summary>
+    Measures the time from the start of the launch to when the main WebContents
+    is both visible and ready, i.e., the later of the launch's
+    Cobalt.Startup.Timeline.MainVisible.* and
+    Cobalt.Startup.Timeline.MainReady.*, which can't be derived from the
+    distributions of the two. Recorded once per launch, when the later of the
+    two happens. It isn't split by what the splash screen showed, so that all
+    launches of an experiment group are in the same histogram. Unlike the other
+    timeline histograms, it includes launches whose splash screen video played
+    natively fails to play before its first frame. Launches that start hidden,
+    or are concealed before being recorded, aren't recorded.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Startup.Timeline.{Event}.{SplashMode}" units="ms"
     expires_after="never">
   <owner>borongchen@google.com</owner>
