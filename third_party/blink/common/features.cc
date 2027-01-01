@@ -460,12 +460,6 @@ BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
              "CobaltBypassBufferingBytesConsumer",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Bypasses Blink HTMLPreloadScanner and HTMLResourcePreloader in Cobalt
-// since Cobalt UI is a single-page app with dynamically generated DOM.
-BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
-             "CobaltBypassHTMLPreloadScanner",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Defers creating a PaintImageGenerator in DeferredImageDecoder while an image
 // is still incomplete and has no fully received frames, avoiding premature
 // partial RGBA decodes so completed images stay eligible for multi-plane YUV

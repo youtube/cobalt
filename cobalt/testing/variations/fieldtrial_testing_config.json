@@ -29,21 +29,6 @@
             ]
         }
     ],
-    "CobaltBypassHtmlPreloadScannerStudy": [
-        {
-            "platforms": [
-                "android"
-            ],
-            "experiments": [
-                {
-                    "name": "Treatment",
-                    "enable_features": [
-                        "CobaltBypassHTMLPreloadScanner"
-                    ]
-                }
-            ]
-        }
-    ],
     "CobaltEnableQuicStudy": [
         {
             "platforms": [
