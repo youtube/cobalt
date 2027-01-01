@@ -59,8 +59,12 @@
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA) && BUILDFLAG(IS_ANDROID)
+#include "base/feature_list.h"
+#include "base/functional/callback_helpers.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "cobalt/browser/features.h"
+#include "starboard/android/shared/video_max_video_resolution.h"
 #include "starboard/android/shared/video_window.h"
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA) && BUILDFLAG(IS_ANDROID)
 
@@ -190,6 +194,21 @@ class SbPlayerCalls {
                   SbPlayerErrorFunc player_error_func,
                   void* context,
                   SbDecodeTargetGraphicsContextProvider* provider) {
+#if BUILDFLAG(IS_ANDROID)
+    // SbPlayerCreate copies the thread's resolution hint. Keep the splash a
+    // primary player and restore the hint even if creation fails.
+    base::ScopedClosureRunner restore_resolution;
+    if (base::FeatureList::IsEnabled(
+            cobalt::features::kLimitVideoSplashScreenDecoderTo1080p)) {
+      restore_resolution.ReplaceClosure(base::BindOnce(
+          [](const std::string& previous) {
+            starboard::SetMaxVideoResolutionForCurrentThread(previous.c_str());
+          },
+          starboard::GetMaxVideoResolutionForCurrentThread()));
+      starboard::SetMaxVideoResolutionForCurrentThread(
+          "width=1920; height=1080");
+    }
+#endif  // BUILDFLAG(IS_ANDROID)
     if (testing_interface_) {
       return testing_interface_->Create(
           window, creation_param, sample_deallocate_func, decoder_status_func,
