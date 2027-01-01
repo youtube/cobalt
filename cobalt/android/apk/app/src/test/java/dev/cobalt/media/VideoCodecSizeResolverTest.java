@@ -293,4 +293,28 @@ public class VideoCodecSizeResolverTest {
             caps);
     assertEquals(VideoCodecSizeResolver.SIZE_8K, resolved);
   }
+
+  @Test
+  public void squareMaxVideoSize_usesLongerSide() {
+    Size square = new Size(3840, 3840);
+    assertEquals(
+        square,
+        VideoCodecSizeResolver.squareMaxVideoSize(
+            VideoCodecSizeResolver.SIZE_4K, Build.VERSION_CODES.Q));
+    assertEquals(
+        square,
+        VideoCodecSizeResolver.squareMaxVideoSize(new Size(2160, 3840), Build.VERSION_CODES.Q));
+  }
+
+  @Test
+  public void squareMaxVideoSize_staysWithinPlatformMaxSize() {
+    assertEquals(
+        VideoCodecSizeResolver.SIZE_8K,
+        VideoCodecSizeResolver.squareMaxVideoSize(
+            VideoCodecSizeResolver.SIZE_8K, Build.VERSION_CODES.Q));
+    assertEquals(
+        VideoCodecSizeResolver.SIZE_4K,
+        VideoCodecSizeResolver.squareMaxVideoSize(
+            VideoCodecSizeResolver.SIZE_4K, Build.VERSION_CODES.P));
+  }
 }

@@ -124,13 +124,19 @@ final class VideoCodecSizeResolver {
                 || requestedMaxSize.getHeight() <= 0)
             && MediaCodecBridge.MimeTypes.VIDEO_H264.equals(mime)
             && StarboardFeatureList.isEnabled(StarboardFeatures.LIMIT_H264_MAX_VIDEO_SIZE_TO1080P);
-    return resolveMaxVideoSize(
-        requestedMaxSize,
-        frameSize,
-        fps,
-        limitH264To1080p,
-        Build.VERSION.SDK_INT,
-        Capabilities.from(videoCapabilities));
+    Size maxVideoSize =
+        resolveMaxVideoSize(
+            requestedMaxSize,
+            frameSize,
+            fps,
+            limitH264To1080p,
+            Build.VERSION.SDK_INT,
+            Capabilities.from(videoCapabilities));
+    boolean squareAv1 =
+        requestedMaxSize == null
+            && MediaCodecBridge.MimeTypes.VIDEO_AV1.equals(mime)
+            && StarboardFeatureList.isEnabled(StarboardFeatures.SQUARE_AV1_MAX_VIDEO_SIZE);
+    return squareAv1 ? squareMaxVideoSize(maxVideoSize, Build.VERSION.SDK_INT) : maxVideoSize;
   }
 
   static Size resolveMaxVideoSize(
@@ -164,6 +170,17 @@ final class VideoCodecSizeResolver {
             ? resolveFallbackSizeWithFps(maxSize, fps, capabilities)
             : resolveFallbackSizeWithoutFps(maxSize, capabilities);
     return clampToPlatformMaxSize(resolved, sdkInt);
+  }
+
+  /**
+   * Returns a square with the longer side of {@code maxSize}, up to the platform limit. A decoder
+   * that is configured with it has room for both a landscape and a portrait video.
+   */
+  static Size squareMaxVideoSize(Size maxSize, int sdkInt) {
+    int side = Math.max(maxSize.getWidth(), maxSize.getHeight());
+    Size square = clampToPlatformMaxSize(new Size(side, side), sdkInt);
+    Log.i(TAG, "Squared AV1 maxSize %s to %s", maxSize, square);
+    return square;
   }
 
   /**
