@@ -6,6 +6,8 @@ Primary Reference: When reviewing code, the ultimate source of truth for style, 
 
 Note: In the context of these documents, any mention of "Chrome" should be interpreted as "Cobalt".
 
+Cobalt-specific rules: also apply the review rules in /AGENTS.md (build flags, changes to upstream Chromium files, Starboard API versioning, tests and test filters, device constraints, and what is out of scope for review comments).
+
 # Review Scope Exclusion (Backports and Cherry-Picks)
 
 To prevent redundant reviews and streamline the process for necessary maintenance tasks, the following rule must be observed:
