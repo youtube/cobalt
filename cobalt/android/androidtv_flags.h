@@ -37,16 +37,6 @@ inline constexpr char kAreaBasedVideoBufferBudget[] =
 // See b/424591313.
 inline constexpr char kAvoidCcReuseResource[] = "AvoidCCReuseResource";
 
-// Tunes dynamic Mojo data pipe size in bytes for media requests.
-// See b/520888239.
-inline constexpr char kCobaltDynamicMojoPipeMediaSize[] =
-    "CobaltDynamicMojoPipeMediaSize";
-
-// Tunes dynamic Mojo data pipe size in bytes for subresources.
-// See b/520888239.
-inline constexpr char kCobaltDynamicMojoPipeSubresourceSize[] =
-    "CobaltDynamicMojoPipeSubresourceSize";
-
 // Limits GPU decoded image working set budget in bytes.
 // See b/512157288.
 inline constexpr char kDecodedImageWorkingSetBudgetBytes[] =
@@ -68,16 +58,6 @@ inline constexpr char kDisableLessAggressiveParkableString[] =
 // See b/528367182.
 inline constexpr char kEnableActivityLifecycleCoordination[] =
     "EnableActivityLifecycleCoordination";
-
-// Shrinks Mojo data pipes to the response Content-Length when known.
-// See b/520888239.
-inline constexpr char kEnableCobaltContentLengthAwareMojoPipeSizing[] =
-    "EnableCobaltContentLengthAwareMojoPipeSizing";
-
-// Enables dynamic Mojo data pipe sizing.
-// See b/520888239.
-inline constexpr char kEnableCobaltDynamicMojoPipeSizing[] =
-    "EnableCobaltDynamicMojoPipeSizing";
 
 // Enables mmap-backed WOFF2 font decompression disk cache.
 // See b/544754138.
