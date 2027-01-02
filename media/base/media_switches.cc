@@ -620,6 +620,54 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltVideoBufferBudgetAbove4k,
                    "CobaltVideoBufferBudgetAbove4k_budget_mb",
                    0);
+// When enabled, instantiates CobaltSourceBufferStream for video tracks to
+// activate adaptive MSE video buffer eviction policies (quantized
+// {31 s, 21 s, 11 s} back-horizon ladder with 12 MiB small-video retention
+// floor, pool-slack gating, and unreachable disjoint-range pruning with bounded
+// +100 s ahead-preload protection). Proactive eviction only runs on video
+// SourceBuffers whose MIME type opts in with "enableproactiveeviction=true";
+// all other tracks stay on stock Chromium MSE eviction. Disabled by default;
+// when disabled, stock SourceBufferStream applies verbatim. Param names carry a
+// "CobaltMseEviction_" prefix because all Cobalt features share one field
+// trial, and so one param namespace.
+BASE_FEATURE(kCobaltMseEviction,
+             "CobaltMseEviction",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// Byte budget in MiB for the adaptive quantized {31 s, 21 s, 11 s} video
+// back-horizon ladder when back_ms < 0. Non-positive disables adaptive
+// back-horizon eviction.
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackBudgetMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction_back_budget_mb",
+                   20);
+// Optional fixed back-horizon override in ms: evict whole GOPs ending before
+// |playhead - back_ms|. Negative (default) uses the adaptive quantized
+// {31 s, 21 s, 11 s} ladder driven by back_budget_mb; non-negative overrides
+// with a fixed horizon.
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction_back_ms",
+                   -1);
+// Reachability horizon in ms: drop buffered ranges the playhead cannot reach
+// within this duration (including ranges ahead left by a backward seek).
+// Non-positive disables reachability eviction.
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionReachMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction_reach_ms",
+                   30000);
+// When enabled, activates grace-delayed (5 s) per-block release of empty
+// fallback slabs in DecoderBufferAllocator during active playback (retaining
+// at least 8 MiB of warm slabs while the pool is non-empty, and starting with
+// on-demand 0 initial capacity). Only applies when the platform media pool is
+// allocated on demand with a positive allocation unit; H5VCC experimental
+// strategies take precedence. Disabled by default; when disabled, stock
+// Starboard pool behavior applies verbatim.
+BASE_FEATURE(kCobaltMediaPoolBlockRelease,
+             "CobaltMediaPoolBlockRelease",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 #if BUILDFLAG(IS_CHROMEOS)

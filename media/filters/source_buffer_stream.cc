@@ -354,6 +354,9 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
         new_range_start_time,
         base::BindRepeating(&SourceBufferStream::GetMaxInterbufferDistance,
                             base::Unretained(this))));
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+    OnRangeCreatedByAppend(range_for_next_append_->get());
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
     last_appended_buffer_timestamp_ =
         buffers_for_new_range->back()->timestamp();
@@ -414,6 +417,9 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
            << ": done. ranges_=" << RangesToString(ranges_);
   DCHECK(IsRangeListSorted(ranges_));
   DCHECK(OnlySelectedRangeIsSeeked());
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  OnAppendCompleted(buffers);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 }
 
 void SourceBufferStream::Remove(base::TimeDelta start,
@@ -1064,6 +1070,9 @@ size_t SourceBufferStream::FreeBuffers(size_t total_bytes_to_free,
              range_for_next_append_->get() != current_range);
 
       // Delete |current_range| by popping it out of |ranges_|.
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+      OnRangeWillBeRemoved(current_range);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
       reverse_direction ? ranges_.pop_back() : ranges_.pop_front();
     }
 
@@ -1413,6 +1422,9 @@ void SourceBufferStream::MergeWithNextRangeIfNecessary(
   if (next_range_itr == range_for_next_append_)
     range_for_next_append_ = range_with_new_buffers_itr;
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  OnRangeMerged(next_range_itr->get(), range_with_new_buffers);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   DeleteAndRemoveRange(&next_range_itr);
 }
 
@@ -1686,6 +1698,9 @@ void SourceBufferStream::SetSelectedRange(SourceBufferRange* range) {
     selected_range_->ResetNextBufferPosition();
   DCHECK(!range || range->HasNextBufferPosition());
   selected_range_ = range;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  OnSelectedRangeChanged(range);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 }
 
 Ranges<base::TimeDelta> SourceBufferStream::GetBufferedTime() const {
@@ -2021,6 +2036,9 @@ void SourceBufferStream::DeleteAndRemoveRange(RangeList::iterator* itr) {
     ResetLastAppendedState();
   }
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  OnRangeWillBeRemoved((*itr)->get());
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   *itr = ranges_.erase(*itr);
 }
 
