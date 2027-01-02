@@ -94,7 +94,9 @@
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/test/bind.h"
 #include "net/net_buildflags.h"
+#include "net/quic/platform/impl/quic_chromium_clock.h"
 #include "net/socket/diff_serv_code_point.h"
 #if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
 #include "base/strings/string_number_conversions.h"
@@ -175,8 +177,11 @@ class QuicChromiumClientSessionTest
     : public ::testing::TestWithParam<quic::ParsedQuicVersion>,
       public WithTaskEnvironment {
  public:
-  QuicChromiumClientSessionTest()
-      : version_(GetParam()),
+  explicit QuicChromiumClientSessionTest(
+      base::test::TaskEnvironment::TimeSource time_source =
+          base::test::TaskEnvironment::TimeSource::DEFAULT)
+      : WithTaskEnvironment(time_source),
+        version_(GetParam()),
         config_(quic::test::DefaultQuicConfig()),
         crypto_config_(
             quic::test::crypto_test_utils::ProofVerifierForTesting()),
@@ -3052,6 +3057,218 @@ TEST_P(QuicChromiumClientSessionTest,
   quic_data.Resume();
   base::RunLoop().RunUntilIdle();
   EXPECT_TRUE(quic_data.AllWriteDataConsumed());
+}
+
+// Runs on mock time, which QuicChromiumClock follows, so tests can make packet
+// processing take a known amount of time.
+class MockTimeQuicChromiumClientSessionTest
+    : public QuicChromiumClientSessionTest {
+ protected:
+  MockTimeQuicChromiumClientSessionTest()
+      : QuicChromiumClientSessionTest(
+            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(VersionIncludeStreamDependencySequence,
+                         MockTimeQuicChromiumClientSessionTest,
+                         ::testing::ValuesIn(AllSupportedQuicVersions()),
+                         ::testing::PrintToStringParamName());
+
+// Forwards to the session, and runs |on_packet_processed| after each packet.
+class SlowPacketReaderVisitor : public QuicChromiumPacketReader::Visitor {
+ public:
+  SlowPacketReaderVisitor(QuicChromiumPacketReader::Visitor* session,
+                          base::RepeatingClosure on_packet_processed)
+      : session_(session),
+        on_packet_processed_(std::move(on_packet_processed)) {}
+
+  bool OnReadError(int result, const DatagramClientSocket* socket) override {
+    return session_->OnReadError(result, socket);
+  }
+  bool OnPacket(const quic::QuicReceivedPacket& packet,
+                const quic::QuicSocketAddress& local_address,
+                const quic::QuicSocketAddress& peer_address) override {
+    bool result = session_->OnPacket(packet, local_address, peer_address);
+    on_packet_processed_.Run();
+    return result;
+  }
+  quic::QuicConnection* GetConnection() override {
+    return session_->GetConnection();
+  }
+
+ private:
+  raw_ptr<QuicChromiumPacketReader::Visitor> session_;
+  base::RepeatingClosure on_packet_processed_;
+};
+
+// Records, for each standalone ACK sent, how far QuicChromiumClock's
+// ApproximateNow() lags behind Now().
+class AckClockLagRecorder : public quic::QuicConnectionDebugVisitor {
+ public:
+  void OnPacketSent(quic::QuicPacketNumber packet_number,
+                    quic::QuicPacketLength packet_length,
+                    bool has_crypto_handshake,
+                    quic::TransmissionType transmission_type,
+                    quic::EncryptionLevel encryption_level,
+                    const quic::QuicFrames& retransmittable_frames,
+                    const quic::QuicFrames& nonretransmittable_frames,
+                    quic::QuicTime sent_time,
+                    uint32_t batch_id) override {
+    if (!retransmittable_frames.empty() ||
+        std::ranges::none_of(nonretransmittable_frames,
+                             [](const quic::QuicFrame& frame) {
+                               return frame.type == quic::ACK_FRAME;
+                             })) {
+      return;
+    }
+    // Read ApproximateNow() first: inside a ScopedApproximateNow, Now()
+    // refreshes the cached time.
+    quic::QuicChromiumClock* clock = quic::QuicChromiumClock::GetInstance();
+    quic::QuicTime approximate_now = clock->ApproximateNow();
+    lags_.push_back(clock->Now() - approximate_now);
+  }
+
+  const std::vector<quic::QuicTime::Delta>& lags() const { return lags_; }
+
+ private:
+  std::vector<quic::QuicTime::Delta> lags_;
+};
+
+// Verifies that when a ScopedAckDeferrer flushes the ACK for a synchronous or
+// asynchronous ReadMultiplePackets (recvmmsg) burst, QuicChromiumClock's
+// ApproximateNow() is the current time, not the time cached before the burst's
+// last batch was processed.
+TEST_P(MockTimeQuicChromiumClientSessionTest,
+       ScopedAckDeferrerFlushesMultiPacketReadAcksWithCurrentTime) {
+  config_.SetClientConnectionOptions({quic::kDAOP});
+
+  MockQuicData quic_data(version_);
+  int write_packet_num = 1;
+  int read_packet_num = 1;
+  quic_data.AddWrite(
+      SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(write_packet_num++));
+  // StartReading() drains the first batch.
+  quic_data.AddWrite(
+      SYNCHRONOUS,
+      client_maker_.Packet(write_packet_num++).AddAckFrame(1, 4, 1).Build());
+  // OnReadMultiplePacketComplete() handles the second batch and drains the
+  // third.
+  quic_data.AddWrite(
+      SYNCHRONOUS,
+      client_maker_.Packet(write_packet_num++).AddAckFrame(1, 12, 1).Build());
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  MockQuicData batch_backing_data(version_);
+  batch_backing_data.AddRead(ASYNC, ERR_IO_PENDING);
+  batch_backing_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  batch_backing_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+
+  base::AutoReset<bool> reset_multi_packet_reads =
+      QuicChromiumPacketReaderPeer::ScopedSetTryReadingMultiplePackets(true);
+
+  std::unique_ptr<DatagramClientSocket> inner_socket =
+      socket_factory_.CreateDatagramClientSocket(DatagramSocket::DEFAULT_BIND,
+                                                 NetLog::Get(), NetLogSource());
+  ASSERT_THAT(inner_socket->Connect(kIpEndPoint), IsOk());
+  auto batch_socket =
+      std::make_unique<BatchingDatagramClientSocket>(std::move(inner_socket));
+  BatchingDatagramClientSocket* raw_batch_socket = batch_socket.get();
+  for (IoMode mode : {SYNCHRONOUS, ASYNC, SYNCHRONOUS}) {
+    std::vector<std::unique_ptr<quic::QuicEncryptedPacket>> batch;
+    for (int i = 0; i < 4; ++i) {
+      batch.push_back(
+          server_maker_.Packet(read_packet_num++).AddPingFrame().Build());
+    }
+    batch_socket->AddPacketBatch(mode, std::move(batch));
+  }
+
+  AckClockLagRecorder ack_recorder;
+  session_->connection()->set_debug_visitor(&ack_recorder);
+  // Each batch takes less than the reader's yield-after duration.
+  SlowPacketReaderVisitor visitor(
+      session_.get(), base::BindLambdaForTesting(
+                          [&] { AdvanceClock(base::Microseconds(100)); }));
+  QuicChromiumPacketReader batch_reader(
+      std::move(batch_socket), quic::QuicChromiumClock::GetInstance(), &visitor,
+      kQuicYieldAfterPacketsRead,
+      quic::QuicTime::Delta::FromMilliseconds(
+          kQuicYieldAfterDurationMilliseconds),
+      net_log_with_source_);
+  batch_reader.StartReading();
+  raw_batch_socket->CompletePendingBatch();
+  session_->connection()->set_debug_visitor(nullptr);
+
+  EXPECT_TRUE(quic_data.AllWriteDataConsumed());
+  EXPECT_THAT(ack_recorder.lags(),
+              testing::ElementsAre(quic::QuicTime::Delta::Zero(),
+                                   quic::QuicTime::Delta::Zero()));
+}
+
+// Verifies that when a ScopedAckDeferrer flushes the ACK for a single-packet
+// socket->Read() drain burst, QuicChromiumClock's ApproximateNow() is the
+// current time.
+TEST_P(MockTimeQuicChromiumClientSessionTest,
+       ScopedAckDeferrerFlushesSinglePacketReadAcksWithCurrentTime) {
+  config_.SetClientConnectionOptions({quic::kDAOP});
+
+  MockQuicData quic_data(version_);
+  int write_packet_num = 1;
+  int read_packet_num = 1;
+  quic_data.AddWrite(
+      SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(write_packet_num++));
+  quic_data.AddWrite(
+      SYNCHRONOUS,
+      client_maker_.Packet(write_packet_num++).AddAckFrame(1, 4, 1).Build());
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  MockQuicData drain_data(version_);
+  drain_data.AddRead(
+      ASYNC, server_maker_.Packet(read_packet_num++).AddPingFrame().Build());
+  for (int i = 0; i < 3; ++i) {
+    drain_data.AddRead(
+        SYNCHRONOUS,
+        server_maker_.Packet(read_packet_num++).AddPingFrame().Build());
+  }
+  drain_data.AddReadPauseForever();
+  drain_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+
+  base::AutoReset<bool> reset_multi_packet_reads =
+      QuicChromiumPacketReaderPeer::ScopedSetTryReadingMultiplePackets(false);
+
+  std::unique_ptr<DatagramClientSocket> drain_socket =
+      socket_factory_.CreateDatagramClientSocket(DatagramSocket::DEFAULT_BIND,
+                                                 NetLog::Get(), NetLogSource());
+  ASSERT_THAT(drain_socket->Connect(kIpEndPoint), IsOk());
+
+  AckClockLagRecorder ack_recorder;
+  session_->connection()->set_debug_visitor(&ack_recorder);
+  // The burst takes less than the reader's yield-after duration.
+  SlowPacketReaderVisitor visitor(
+      session_.get(), base::BindLambdaForTesting(
+                          [&] { AdvanceClock(base::Microseconds(100)); }));
+  QuicChromiumPacketReader drain_reader(
+      std::move(drain_socket), quic::QuicChromiumClock::GetInstance(), &visitor,
+      kQuicYieldAfterPacketsRead,
+      quic::QuicTime::Delta::FromMilliseconds(
+          kQuicYieldAfterDurationMilliseconds),
+      net_log_with_source_);
+  drain_reader.StartReading();
+  base::RunLoop().RunUntilIdle();
+  session_->connection()->set_debug_visitor(nullptr);
+
+  EXPECT_TRUE(quic_data.AllWriteDataConsumed());
+  EXPECT_THAT(ack_recorder.lags(),
+              testing::ElementsAre(quic::QuicTime::Delta::Zero()));
 }
 
 // Verifies that InitializeQuicConfig() appends DAOP only when the Cobalt Finch

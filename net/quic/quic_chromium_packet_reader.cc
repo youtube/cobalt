@@ -66,10 +66,12 @@ QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
 
 #if BUILDFLAG(IS_COBALT)
 int QuicChromiumPacketReader::StartReadingMultiplePackets() {
-  // Packets handled here reuse the time read for the yield check.
-  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
+  // Declared first so that it is destroyed last: ACKs it flushes must read the
+  // current time, not the time cached by |approximate_now_scope|.
   quic::QuicConnection::ScopedAckDeferrer ack_deferrer(
       visitor_->GetConnection());
+  // Packets handled here reuse the time read for the yield check.
+  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
   for (;;) {
 if (read_pending_)
       return OK;
@@ -187,9 +189,11 @@ bool QuicChromiumPacketReader::ProcessMultiplePacketReadResult(int result) {
 }
 
 void QuicChromiumPacketReader::OnReadMultiplePacketComplete(int result) {
-  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
+  // Declared first so that it is destroyed last: ACKs it flushes must read the
+  // current time, not the time cached by |approximate_now_scope|.
   quic::QuicConnection::ScopedAckDeferrer ack_deferrer(
       visitor_->GetConnection());
+  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
   if (ProcessMultiplePacketReadResult(result))
     StartReadingMultiplePackets();
 }
@@ -198,10 +202,12 @@ void QuicChromiumPacketReader::OnReadMultiplePacketComplete(int result) {
 
 void QuicChromiumPacketReader::StartReading() {
 #if BUILDFLAG(IS_COBALT)
-  // Packets handled here reuse the time read for the yield check.
-  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
+  // Declared first so that it is destroyed last: ACKs it flushes must read the
+  // current time, not the time cached by |approximate_now_scope|.
   quic::QuicConnection::ScopedAckDeferrer ack_deferrer(
       visitor_->GetConnection());
+  // Packets handled here reuse the time read for the yield check.
+  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
   if (try_reading_multiple_packets_) {
     int rv = StartReadingMultiplePackets();
     if (rv == OK || rv == ERR_IO_PENDING) {
@@ -333,9 +339,11 @@ bool QuicChromiumPacketReader::ProcessReadResult(int result) {
 
 void QuicChromiumPacketReader::OnReadComplete(int result) {
 #if BUILDFLAG(IS_COBALT)
-  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
+  // Declared first so that it is destroyed last: ACKs it flushes must read the
+  // current time, not the time cached by |approximate_now_scope|.
   quic::QuicConnection::ScopedAckDeferrer ack_deferrer(
       visitor_->GetConnection());
+  quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
 #endif  // BUILDFLAG(IS_COBALT)
   if (ProcessReadResult(result)) {
     StartReading();
