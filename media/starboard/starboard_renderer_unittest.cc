@@ -34,6 +34,7 @@
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_util.h"
 #include "media/base/mock_filters.h"
+#include "media/base/mock_media_log.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/test_helpers.h"
 #include "media/starboard/mock_sbplayer_interface.h"
@@ -49,12 +50,14 @@ using ::base::test::RunOnceCallback;
 using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::DoAll;
+using ::testing::InSequence;
 using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::SaveArg;
 using ::testing::SetArgPointee;
 using ::testing::StrictMock;
+using ::testing::WithArgs;
 
 namespace media {
 
@@ -92,8 +95,7 @@ class StarboardRendererTest : public testing::Test {
  protected:
   StarboardRendererTest() {
     renderer_ = std::make_unique<StarboardRenderer>(
-        task_environment_.GetMainThreadTaskRunner(),
-        std::make_unique<NullMediaLog>(),
+        task_environment_.GetMainThreadTaskRunner(), media_log_.Clone(),
         /*overlay_plane_id=*/base::UnguessableToken::Create(),
         /*audio_write_duration_local=*/base::Seconds(1),
         /*audio_write_duration_remote=*/base::Seconds(1),
@@ -293,6 +295,7 @@ class StarboardRendererTest : public testing::Test {
   NiceMock<MockMediaResource> media_resource_;
   NiceMock<MockRendererClient> renderer_client_;
   std::vector<std::unique_ptr<StrictMock<MockDemuxerStream>>> streams_;
+  NiceMock<MockMediaLog> media_log_;
   StrictMock<MockSbPlayerInterface> mock_sbplayer_interface_;
   ScopedSbPlayerInterfaceForTesting scoped_sbplayer_interface_{
       &mock_sbplayer_interface_};
@@ -404,6 +407,35 @@ TEST_F(StarboardRendererTest, InitializeWithInvalidSbPlayer) {
   task_environment_.RunUntilIdle();
 
   renderer_.reset();
+}
+
+TEST_F(StarboardRendererTest, SbPlayerCreateErrorMessageIsMediaLogged) {
+  AddStream(DemuxerStream::AUDIO, /*encrypted=*/false);
+  AddStream(DemuxerStream::VIDEO, /*encrypted=*/false);
+
+  // SbPlayerCreate() reports why it failed before returning.
+  EXPECT_CALL(mock_sbplayer_interface_, Create(_, _, _, _, _, _, _, _))
+      .WillOnce(DoAll(WithArgs<5, 6>([](SbPlayerErrorFunc player_error_func,
+                                        void* context) {
+                        player_error_func(kSbPlayerInvalid, context,
+                                          kSbPlayerErrorDecode,
+                                          "Video surface is not available now");
+                      }),
+                      Return(kSbPlayerInvalid)));
+
+  // The message must be logged before the failure is reported, or it is too
+  // late to be part of MediaError.message.
+  InSequence sequence;
+  EXPECT_CALL(
+      media_log_,
+      DoAddLogRecordLogString(
+          "{\"error\":\"Failed to create SbPlayer: Video surface is not "
+          "available now\"}"));
+  EXPECT_CALL(renderer_init_cb_,
+              Run(HasStatusCode(DECODER_ERROR_NOT_SUPPORTED)));
+  renderer_->Initialize(&media_resource_, &renderer_client_,
+                        renderer_init_cb_.Get());
+  task_environment_.RunUntilIdle();
 }
 
 TEST_F(StarboardRendererTest, RecordsSbPlayerCreateLatencies) {

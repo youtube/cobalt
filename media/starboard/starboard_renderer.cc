@@ -912,6 +912,11 @@ void StarboardRenderer::CreatePlayerBridge() {
     LOG(INFO) << "StarboardRenderer::CreatePlayerBridge() failed to create a"
                  " valid SbPlayerBridge - \""
               << error_message << "\"";
+    // MediaError.message in the web app takes its details only from error level
+    // media logs, not from the status passed to |init_cb_|.
+    MEDIA_LOG(ERROR, media_log_)
+        << "Failed to create SbPlayer: "
+        << (error_message.empty() ? "no reason given" : error_message);
 
     state_ = STATE_ERROR;
     std::move(init_cb_).Run(PipelineStatus(
